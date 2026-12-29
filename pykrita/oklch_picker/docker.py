@@ -18,7 +18,8 @@
   While the relative color is edited, the sliders also mark the base (arrows, not
   movable) and the fields hold the offset. Shift-drag or right-click a slider to set a
   min or max the relative color never passes, whatever the offset asks; what it rules
-  out is darkened. Drag a limit's line to move it.
+  out is darkened. Drag a limit's line to move it. Click the label of L or C to scale
+  the base instead of adding to it.
 Picks go to the active one of Krita's two colors; a color set elsewhere is
 read back about 4 times a second. Colors are sRGB (Krita converts them to the
 image's color space).
@@ -434,30 +435,36 @@ class LchSlider(QWidget):
 
 
 class ValueField(QDoubleSpinBox):
-    """A channel's value, or its signed offset while the relative color is edited."""
+    """A channel's value, or while the relative color is edited, its signed offset
+    ("add") or its factor ("scale")."""
     REACH = {"L": 1.0, "C": oklab.C_MAX, "h": 180.0}
 
     def __init__(self, kind, decimals, scale):
         super().__init__()
-        self.kind, self.scale, self.signed = kind, scale, False
+        self.kind, self.mode = kind, None
+        self.unit_decimals, self.unit_scale = decimals, scale
+        self.scale = scale
         self.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        self.setDecimals(decimals)
         self.setKeyboardTracking(False)
         self.setFixedWidth(48)
         self.setAlignment(Qt.AlignRight)
-        self.show_value(0.0, False)
+        self.show_value(0.0, None)
 
     def textFromValue(self, value):
         text = super().textFromValue(value)
-        return "+" + text if self.signed and value > 0 else text
+        return "+" + text if self.mode == "add" and value > 0 else text
 
-    def show_value(self, value, signed):
+    def show_value(self, value, mode):
         """Set the field without reporting it as typed."""
-        self.signed = signed
+        self.mode = mode
         lo, hi = LchSlider.RANGES[self.kind]
-        if signed:
+        if mode == "add":
             lo, hi = -self.REACH[self.kind], self.REACH[self.kind]
+        elif mode == "scale":
+            lo, hi = 0.0, relative.MAX_FACTOR
+        self.scale = 1 if mode == "scale" else self.unit_scale
         self.blockSignals(True)
+        self.setDecimals(2 if mode == "scale" else self.unit_decimals)
         self.setRange(lo * self.scale, hi * self.scale)
         self.setValue(value * self.scale)
         self.blockSignals(False)
@@ -559,8 +566,35 @@ class FgBgSwatch(QWidget):
             self.mousePressEvent(e)
 
 
+class ChannelLabel(QLabel):
+    """L, C or h; while the relative color is edited, with a delta (offset from
+    the base) or a times sign (scale of the base). A click on L or C goes from
+    one to the other."""
+    clicked = pyqtSignal()
+
+    def __init__(self, kind):
+        super().__init__(kind)
+        self.kind = kind
+        self.setFixedWidth(16)          # room for the sign
+        self.setAlignment(Qt.AlignCenter)
+
+    def show_mode(self, mode):
+        self.setText({None: "", "add": "\u0394", "scale": "\u00d7"}[mode] + self.kind)
+        if mode and self.kind != "h":
+            self.setCursor(Qt.PointingHandCursor)
+            self.setToolTip("Added to the base. Click to scale the base instead." if mode == "add"
+                            else "Scales the base. Click to add to the base instead.")
+        else:
+            self.unsetCursor()
+            self.setToolTip("")
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.clicked.emit()
+
+
 class OffsetEditor(QWidget):
-    """Popup: the offset of the relative color, and the min/max of the result."""
+    """Popup: the offset (or factor) of the relative color, and the min/max of the result."""
     changed = pyqtSignal()
     ROWS = (("L", 1, 100, 100.0), ("C", 3, 1, oklab.C_MAX), ("h", 1, 1, 180.0))
 
@@ -574,22 +608,26 @@ class OffsetEditor(QWidget):
             grid.addWidget(QLabel(text), 0, col + 1, Qt.AlignRight)
         self.fields = {}
         for i, (kind, decimals, scale, reach) in enumerate(self.ROWS):
-            grid.addWidget(QLabel("\u0394" + kind), i + 1, 0)
+            scaled = kind in link.scaled
+            grid.addWidget(QLabel(("\u00d7" if scaled else "\u0394") + kind), i + 1, 0)
             lo, hi = relative.NO_LIMITS[kind]
             values = (link.offset[i],) + tuple(link.limits[kind])
             ranges = ((-reach, reach), (lo * scale, hi * scale), (lo * scale, hi * scale))
             self.fields[kind] = []
-            for col, (value, span) in enumerate(zip(values, ranges)):
+            columns = [(v, span, decimals, scale) for v, span in zip(values, ranges)]
+            if scaled:
+                columns[0] = (link.offset[i], (0.0, relative.MAX_FACTOR), 2, 1)
+            for col, (value, span, digits, unit) in enumerate(columns):
                 spin = QDoubleSpinBox()
                 spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
-                spin.setDecimals(decimals)
+                spin.setDecimals(digits)
                 spin.setRange(*span)
                 spin.setKeyboardTracking(False)
                 spin.setFixedWidth(56)
                 spin.setAlignment(Qt.AlignRight)
-                spin.setValue(value * scale)
+                spin.setValue(value * unit)
                 spin.valueChanged.connect(
-                    lambda v, n=i, k=kind, c=col, sc=scale: self._edit(n, k, c, v / sc))
+                    lambda v, n=i, k=kind, c=col, sc=unit: self._edit(n, k, c, v / sc))
                 grid.addWidget(spin, i + 1, col + 1)
                 self.fields[kind].append(spin)
 
@@ -642,14 +680,13 @@ class OklchDocker(DockWidget):
         for kind, decimals, unit, scale in (("L", 1, "%", 100), ("C", 3, "", 1), ("h", 1, "\u00b0", 1)):
             row = QHBoxLayout()
             row.setSpacing(8)
-            lab = QLabel(kind)
-            lab.setFixedWidth(16)      # room for the delta sign
-            lab.setAlignment(Qt.AlignCenter)
+            lab = ChannelLabel(kind)
+            lab.clicked.connect(lambda k=kind: self._toggle_scaled(k))
             slider = LchSlider(self, kind)
             slider.moved.connect(lambda v, k=kind: self._from_slider(k, v))
             slider.limited.connect(self._offset_edited)
             spin = ValueField(kind, decimals, scale)
-            spin.valueChanged.connect(lambda v, k=kind, sc=scale: self._from_field(k, v / sc))
+            spin.valueChanged.connect(lambda v, k=kind: self._from_field(k, v / self.spins[k].scale))
             unit_lab = QLabel(unit)
             unit_lab.setFixedWidth(12)
             row.addWidget(lab)
@@ -689,14 +726,16 @@ class OklchDocker(DockWidget):
         """Sliders and fields: the color, or its offset while it is the relative one."""
         base = self.reference()
         offset = shared_link().offset if base else None
+        scaled = shared_link().scaled
         limits = tuple(shared_link().limits.values()) if base else None
-        shown = (self.lch, self.want_c, base, offset, limits)
+        shown = (self.lch, self.want_c, base, offset, scaled, limits)
         if shown == self.shown:
             return
         self.shown = shown
         for kind, value in zip("LCh", offset or self.lch):
-            self.labels[kind].setText("\u0394" + kind if base else kind)
-            self.spins[kind].show_value(value, base is not None)
+            mode = ("scale" if kind in scaled else "add") if base else None
+            self.labels[kind].show_mode(mode)
+            self.spins[kind].show_value(value, mode)
             self.sliders[kind].update()
 
     def _from_wheel(self, L, C, h):
@@ -707,11 +746,18 @@ class OklchDocker(DockWidget):
         self.set_lch(L, C, h, send=True)
 
     def _from_field(self, kind, v):
-        if self.spins[kind].signed:
+        if self.spins[kind].mode:
             shared_link().set_channel(kind, v)
             self._offset_edited()
         else:
             self._from_slider(kind, v)
+
+    def _toggle_scaled(self, kind):
+        pair = self._pair()
+        if pair and self.active == pair.relative_slot:
+            link = shared_link()
+            link.set_scaled(pair.base, kind, kind not in link.scaled)
+            self._offset_edited()
 
     def _from_slider(self, kind, v):
         pair = self._pair()
@@ -791,8 +837,12 @@ class OklchDocker(DockWidget):
         if pair is None:
             slot = link.start_slot if _pairs else link.base_slot
             pair = _pairs[window] = relative.Pair(slot, fg, bg, hue_if_grey=self.lch[2])
-        elif pair.read(fg, bg, link):
-            self._changed(pair)
+        else:
+            events = pair.read(fg, bg, link)
+            if events:
+                self._changed(pair)
+                if "offset" in events:      # a color the link cannot give is set back
+                    pair.pushed = None
         self._push_relative(view, pair)
         return pair
 
