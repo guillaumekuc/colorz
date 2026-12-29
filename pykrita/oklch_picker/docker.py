@@ -16,7 +16,9 @@
 - Link (the mark in the swatch's corner): the active color becomes an offset from the
   other one and follows it; X swaps the roles too. See relative.py.
   While the relative color is edited, the sliders also mark the base (arrows, not
-  movable) and the fields hold the offset.
+  movable) and the fields hold the offset. Right-click a slider to set a min or max
+  the relative color never passes, whatever the offset asks; what it rules out is
+  darkened.
 Picks go to the active one of Krita's two colors; a color set elsewhere is
 read back about 4 times a second. Colors are sRGB (Krita converts them to the
 image's color space).
@@ -28,7 +30,7 @@ from PyQt5.QtCore import Qt, QTimer, QPointF, QRectF, QSize, pyqtSignal
 from PyQt5.QtGui import (QColor, QImage, QPainter, QPainterPath, QPen,
                          QConicalGradient, QPolygonF)
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QDoubleSpinBox,
-                             QLabel, QSizePolicy, QAbstractSpinBox, QGridLayout)
+                             QLabel, QSizePolicy, QAbstractSpinBox, QGridLayout, QMenu)
 
 from . import oklab, relative
 
@@ -277,6 +279,7 @@ class HueTriangle(QWidget):
 class LchSlider(QWidget):
     """One of L, C, h. L and C are drawn at the other two current values; h is fixed."""
     moved = pyqtSignal(float)
+    limited = pyqtSignal()       # its min or max was changed here
     RANGES = {"L": (0.0, 1.0), "C": (0.0, oklab.C_MAX), "h": (0.0, 360.0)}
 
     def __init__(self, picker, kind):
@@ -286,6 +289,7 @@ class LchSlider(QWidget):
         self.lo, self.hi = self.RANGES[kind]
         self.setFixedHeight(18)
         self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Linked color: right-click to set a minimum or maximum.")
 
     def _x(self, v):
         return (v - self.lo) / (self.hi - self.lo) * (self.width() - 1)
@@ -324,9 +328,44 @@ class LchSlider(QWidget):
 
     def _draw_markers(self, p, value, base):
         if base:
+            self._draw_limits(p)
             _marker_arrows(p, self._x(base["LCh".index(self.kind)]), self.height())
         x = self._x(value)
         _marker_line(p, QPointF(x, 0), QPointF(x, self.height()))
+
+    def _draw_limits(self, p):
+        """Darken what the min and max rule out, with a line at each limit."""
+        first, last = relative.NO_LIMITS[self.kind]
+        for a, b in shared_link().outside(self.kind):
+            left, right = self._x(a), self._x(b) if b < last else self.width()
+            p.fillRect(QRectF(left, 0, right - left, self.height()), QColor(0, 0, 0, 165))
+            p.setPen(QPen(QColor(255, 255, 255, 150), 1))
+            for v, x in ((a, left), (b, right)):
+                if first < v < last:
+                    p.drawLine(QPointF(x, 0), QPointF(x, self.height()))
+
+    def contextMenuEvent(self, e):
+        if not self.picker.reference():
+            return                          # the base and unlinked colors have no limits
+        t = min(1.0, max(0.0, e.pos().x() / max(1, self.width() - 1)))
+        value = self.lo + t * (self.hi - self.lo)
+        text = {"L": "%.1f%%" % (value * 100), "C": "%.3f" % value,
+                "h": "%.1f\u00b0" % value}[self.kind]
+        link = shared_link()
+        menu = QMenu(self)
+        low = menu.addAction("Set minimum %s here: %s" % (self.kind, text))
+        high = menu.addAction("Set maximum %s here: %s" % (self.kind, text))
+        menu.addSeparator()
+        clear = menu.addAction("Clear minimum and maximum")
+        clear.setEnabled(bool(link.outside(self.kind)))
+        chosen = menu.exec_(e.globalPos())
+        if chosen is None:
+            return
+        if chosen is clear:
+            link.clear_limits(self.kind)
+        else:
+            link.set_limit(self.kind, 0 if chosen is low else 1, value)
+        self.limited.emit()
 
     def _pick(self, pos):
         t = pos.x() / max(1, self.width() - 1)
@@ -389,7 +428,7 @@ class FgBgSwatch(QWidget):
         self.setFixedSize(46, 46)
         self.setToolTip("Click foreground or background to edit it here. Painting still uses the foreground.\n"
                         "Corner mark: link the active color to the other one by an offset.\n"
-                        "Double-click the linked color (small mark) to edit its offset.")
+                        "Double-click the linked color (small mark) to edit its offset, minimum and maximum.")
 
     def _rects(self):
         s = self.S
@@ -558,6 +597,7 @@ class OklchDocker(DockWidget):
             lab.setAlignment(Qt.AlignCenter)
             slider = LchSlider(self, kind)
             slider.moved.connect(lambda v, k=kind: self._from_slider(k, v))
+            slider.limited.connect(self._offset_edited)
             spin = ValueField(kind, decimals, scale)
             spin.valueChanged.connect(lambda v, k=kind, sc=scale: self._from_field(k, v / sc))
             unit_lab = QLabel(unit)
@@ -599,7 +639,8 @@ class OklchDocker(DockWidget):
         """Sliders and fields: the color, or its offset while it is the relative one."""
         base = self.reference()
         offset = shared_link().offset if base else None
-        shown = (self.lch, self.want_c, base, offset)
+        limits = tuple(shared_link().limits.values()) if base else None
+        shown = (self.lch, self.want_c, base, offset, limits)
         if shown == self.shown:
             return
         self.shown = shown
