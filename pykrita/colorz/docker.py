@@ -18,11 +18,14 @@
 - Link (the mark in the swatch's corner): the active color becomes an offset from the
   other one and follows it; X swaps the roles too. See relative.py.
   While the relative color is edited, the sliders also mark the base (arrows, not
-  movable) and the fields hold the offset. Shift-drag or right-click a slider to set a
-  min or max the relative color never passes, whatever the offset asks; what it rules
-  out is darkened. Drag a limit's line to move it. Click the label of L or C to scale
+  movable) and the fields hold the offset. Click the label of L or C to scale
   the base instead of adding to it, the label of h to shift toward a target hue (the ring
   on its slider, drag it) instead of by a fixed angle.
+- Min and max: Shift-drag or right-click a slider; what they rule out is darkened. Drag a
+  limit's line to move it. Those of L and C are shared by both colors, linked or not: a
+  pick may pass them, and a warning sign then shows in the swatch's lower corner. The
+  relative color never does, whatever the offset asks. Those of h are the relative
+  color's only.
 Picks go to the active one of Krita's two colors; a color set elsewhere is
 read back about 4 times a second. Colors are sRGB (Krita converts them to the
 image's color space).
@@ -30,11 +33,12 @@ image's color space).
 import math
 
 from krita import DockWidget, Krita, ManagedColor
-from PyQt5.QtCore import Qt, QTimer, QPointF, QRectF, QSize, pyqtSignal
+from PyQt5.QtCore import Qt, QEvent, QTimer, QPointF, QRectF, QSize, pyqtSignal
 from PyQt5.QtGui import (QColor, QImage, QPainter, QPainterPath, QPen,
                          QConicalGradient, QPolygonF)
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QDoubleSpinBox,
-                             QLabel, QSizePolicy, QAbstractSpinBox, QGridLayout, QMenu)
+                             QLabel, QSizePolicy, QAbstractSpinBox, QGridLayout, QMenu,
+                             QToolTip)
 
 from . import oklab, relative
 
@@ -330,9 +334,15 @@ class LchSlider(QWidget):
         self.aiming = False      # the target hue is being dragged
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("Linked color: Shift-drag left of the color sets a minimum, right of it a maximum.\n"
+        who = ("Linked color: " if kind == "h" else
+               "Range shared by both colors; only the linked color is kept inside it.\n")
+        self.setToolTip(who + "Shift-drag left of the color sets a minimum, right of it a maximum.\n"
                         "Drag a limit's line to move it, to the slider's end to remove it. Right-click: menu."
                         + ("\nWith \u00bbh, drag the ring to set the hue to shift toward." if kind == "h" else ""))
+
+    def _has_limits(self):
+        """L and C: always, shared by both colors. h: only for the relative color."""
+        return self.kind != "h" or bool(self.picker.reference())
 
     def _x(self, v):
         return (v - self.lo) / (self.hi - self.lo) * (self.width() - 1)
@@ -370,8 +380,9 @@ class LchSlider(QWidget):
         self._draw_markers(p, {"L": L, "C": C}[self.kind], base)
 
     def _draw_markers(self, p, value, base):
-        if base:
+        if self._has_limits():
             self._draw_limits(p)
+        if base:
             _marker_arrows(p, self._x(base["LCh".index(self.kind)]), self.height())
         x = self._x(value)
         _marker_line(p, QPointF(x, 0), QPointF(x, self.height()))
@@ -396,8 +407,8 @@ class LchSlider(QWidget):
                     p.drawLine(QPointF(x, 0), QPointF(x, self.height()))
 
     def contextMenuEvent(self, e):
-        if not self.picker.reference():
-            return                          # the base and unlinked colors have no limits
+        if not self._has_limits():
+            return
         t = min(1.0, max(0.0, e.pos().x() / max(1, self.width() - 1)))
         value = self.lo + t * (self.hi - self.lo)
         text = {"L": "%.1f%%" % (value * 100), "C": "%.3f" % value,
@@ -426,7 +437,7 @@ class LchSlider(QWidget):
 
     def _limit_at(self, x):
         """The limit whose line is under x: 0 (min), 1 (max) or None."""
-        if not self.picker.reference():
+        if not self._has_limits():
             return None
         first, last = relative.NO_LIMITS[self.kind]
         lines = [(abs(x - self._x(v)), end) for end, v in enumerate(shared_link().limits[self.kind])
@@ -479,7 +490,7 @@ class LchSlider(QWidget):
             self.aiming = True              # like a limit, it moves with the first move
         elif end is not None:
             self.dragged = (end, limits)    # it moves with the first move, not on the press
-        elif e.modifiers() & Qt.ShiftModifier and self.picker.reference():
+        elif e.modifiers() & Qt.ShiftModifier and self._has_limits():
             value = self.lo + x / max(1, self.width() - 1) * (self.hi - self.lo)
             color = self.picker.lch["LCh".index(self.kind)]
             self.dragged = (shared_link().end_beside(self.kind, value, color), limits)
@@ -558,6 +569,7 @@ class FgBgSwatch(QWidget):
         self.setToolTip("Click foreground or background to edit it here. Painting still uses the foreground.\n"
                         "Corner mark: link the active color to the other one by an offset.\n"
                         "Double-click the linked color (small mark) to edit its offset, minimum and maximum.")
+        self.warnings = []      # what is outside the shared range, a line each
 
     def _rects(self):
         s = self.S
@@ -567,6 +579,43 @@ class FgBgSwatch(QWidget):
 
     def _link_rect(self):
         return QRectF(self.width() - 13, 0, 13, 13)     # free corner, top right
+
+    def _warning_rect(self):
+        return QRectF(0, self.height() - 13, 13, 13)    # the other free corner, bottom left
+
+    def _find_warnings(self):
+        """A line for each channel of the two colors outside the shared range."""
+        picker, link = self.picker, shared_link()
+        other = oklab.srgb_to_oklch(*picker.other_rgb, hue_if_grey=picker.lch[2])
+        colors = {picker.active: picker.lch, relative.other(picker.active): other}
+        lines = []
+        for slot, name in (("fg", "Foreground"), ("bg", "Background")):
+            for kind, value, limit, end in link.outside_range(colors[slot]):
+                show = "%.1f%%" if kind == "L" else "%.3f"
+                unit = 100 if kind == "L" else 1
+                lines.append(("%s: %s " + show + " is %s the %s, " + show)
+                             % (name, kind, value * unit, ("below", "above")[end],
+                                ("minimum", "maximum")[end], limit * unit))
+        return lines
+
+    def event(self, e):
+        if (e.type() == QEvent.ToolTip and self.warnings
+                and self._warning_rect().contains(QPointF(e.pos()))):
+            QToolTip.showText(e.globalPos(), "Outside the shared range\n" + "\n".join(self.warnings), self)
+            return True
+        return super().event(e)
+
+    @staticmethod
+    def _draw_warning(p, r):
+        """Amber triangle with an exclamation mark."""
+        x = r.center().x()
+        p.setPen(QPen(QColor(0, 0, 0, 200), 1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(QColor(255, 190, 40))
+        p.drawPolygon(QPolygonF([QPointF(x, r.top() + 1), QPointF(r.right() - 0.5, r.bottom() - 1),
+                                 QPointF(r.left() + 0.5, r.bottom() - 1)]))
+        p.setPen(QPen(QColor(0, 0, 0), 1.5, Qt.SolidLine, Qt.FlatCap))
+        p.drawLine(QPointF(x, r.top() + 4.5), QPointF(x, r.top() + 8.3))
+        p.drawLine(QPointF(x, r.top() + 9.3), QPointF(x, r.top() + 10.8))
 
     @staticmethod
     def _draw_link(p, r, color, width):
@@ -603,6 +652,9 @@ class FgBgSwatch(QWidget):
         off.setAlpha(170)
         self._draw_link(p, self._link_rect().adjusted(2, 2, -2, -2),
                         pal.highlight().color() if linked else off, 1.5)
+        self.warnings = self._find_warnings()
+        if self.warnings:
+            self._draw_warning(p, self._warning_rect())
         slot = picker.relative_slot()
         if slot:                        # in the outer corner, visible even when behind
             r = rects[slot]
@@ -831,7 +883,7 @@ class OklchDocker(DockWidget):
         offset = shared_link().offset if base else None
         scaled = shared_link().scaled
         target = shared_link().target if base and shared_link().aimed else None
-        limits = tuple(shared_link().limits.values()) if base else None
+        limits = tuple(shared_link().limits.values())
         shown = (self.lch, self.want_c, base, offset, scaled, target, limits)
         if shown == self.shown:
             return
@@ -1045,6 +1097,9 @@ class OklchDocker(DockWidget):
         if pair:
             self._push_relative(self._view(), pair, edited=True)
             self._show(pair)
+        else:                            # the shared limits can change with the link off
+            self._refresh_rows()
+        self.swatch.update()
         self.save_timer.start(SAVE_MS)
 
     def _poll_krita(self, force=False):
