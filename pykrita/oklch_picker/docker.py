@@ -14,6 +14,8 @@
   front, outlined). Nothing is swapped: Krita still paints with the foreground.
 - Link (the mark in the swatch's corner): the background becomes an offset from the
   foreground and follows it; X swaps the roles too. See relative.py.
+  While the relative color is edited, the sliders also mark the base (notches, not
+  movable) and the fields hold the offset.
 Picks go to the active one of Krita's two colors; a color set elsewhere is
 read back about 4 times a second. Colors are sRGB (Krita converts them to the
 image's color space).
@@ -93,6 +95,14 @@ def _marker_line(p, a, b):
     p.drawLine(a, b)
     p.setPen(QPen(QColor(255, 255, 255, 230), 1.5, Qt.SolidLine, Qt.FlatCap))
     p.drawLine(a, b)
+
+
+def _marker_notches(p, x, height):
+    """Reference position: a notch at each edge, open in the middle, unlike the
+    full line of the movable marker."""
+    n = 5
+    for y0, y1 in ((0, n), (height - n, height)):
+        _marker_line(p, QPointF(x, y0), QPointF(x, y1))
 
 
 class HueTriangle(QWidget):
@@ -278,6 +288,7 @@ class LchSlider(QWidget):
     def paintEvent(self, _event):
         L, C, h = self.picker.lch
         want_c = self.picker.want_c
+        base = self.picker.reference()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -291,7 +302,7 @@ class LchSlider(QWidget):
                     img.setPixel(i, 0, _argb(rgb))
                 _hue_strip[0] = img
             p.drawImage(r, _hue_strip[0])
-            _marker_line(p, QPointF(self._x(h), 0), QPointF(self._x(h), self.height()))
+            self._draw_markers(p, h, base)
             return
         if self.kind == "C":
             end = oklab.max_chroma(L, h) / oklab.C_MAX
@@ -304,7 +315,11 @@ class LchSlider(QWidget):
                 rgb = oklab.oklch_to_srgb(L, v, h)
             img.setPixel(i, 0, _argb(rgb))
         p.drawImage(QRectF(r.x(), r.y(), r.width() * end, r.height()), img)
-        value = {"L": L, "C": C, "h": h}[self.kind]
+        self._draw_markers(p, {"L": L, "C": C}[self.kind], base)
+
+    def _draw_markers(self, p, value, base):
+        if base:
+            _marker_notches(p, self._x(base["LCh".index(self.kind)]), self.height())
         x = self._x(value)
         _marker_line(p, QPointF(x, 0), QPointF(x, self.height()))
 
@@ -319,6 +334,36 @@ class LchSlider(QWidget):
     def mouseMoveEvent(self, e):
         if e.buttons() & Qt.LeftButton:
             self._pick(e.pos())
+
+
+class ValueField(QDoubleSpinBox):
+    """A channel's value, or its signed offset while the relative color is edited."""
+    REACH = {"L": 1.0, "C": oklab.C_MAX, "h": 180.0}
+
+    def __init__(self, kind, decimals, scale):
+        super().__init__()
+        self.kind, self.scale, self.signed = kind, scale, False
+        self.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.setDecimals(decimals)
+        self.setKeyboardTracking(False)
+        self.setFixedWidth(48)
+        self.setAlignment(Qt.AlignRight)
+        self.show_value(0.0, False)
+
+    def textFromValue(self, value):
+        text = super().textFromValue(value)
+        return "+" + text if self.signed and value > 0 else text
+
+    def show_value(self, value, signed):
+        """Set the field without reporting it as typed."""
+        self.signed = signed
+        lo, hi = LchSlider.RANGES[self.kind]
+        if signed:
+            lo, hi = -self.REACH[self.kind], self.REACH[self.kind]
+        self.blockSignals(True)
+        self.setRange(lo * self.scale, hi * self.scale)
+        self.setValue(value * self.scale)
+        self.blockSignals(False)
 
 
 class FgBgSwatch(QWidget):
@@ -473,6 +518,7 @@ class OklchDocker(DockWidget):
         self.sent_rgb = None      # last color sent to Krita, to ignore its echo
         self.active = "fg"        # which of Krita's two colors this picker edits
         self.other_rgb = (1.0, 1.0, 1.0)   # the one it does not
+        self.shown = None         # what the sliders and fields show
 
         root = QWidget(self)
         lay = QVBoxLayout(root)
@@ -495,24 +541,17 @@ class OklchDocker(DockWidget):
         bottom.addLayout(rows, 1)
         lay.addLayout(bottom)
 
-        self.sliders, self.spins = {}, {}
+        self.sliders, self.spins, self.labels = {}, {}, {}
         for kind, decimals, unit, scale in (("L", 1, "%", 100), ("C", 3, "", 1), ("h", 1, "\u00b0", 1)):
             row = QHBoxLayout()
             row.setSpacing(8)
             lab = QLabel(kind)
-            lab.setFixedWidth(10)
+            lab.setFixedWidth(16)      # room for the delta sign
             lab.setAlignment(Qt.AlignCenter)
             slider = LchSlider(self, kind)
             slider.moved.connect(lambda v, k=kind: self._from_slider(k, v))
-            spin = QDoubleSpinBox()
-            spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
-            lo, hi = LchSlider.RANGES[kind]
-            spin.setRange(lo * scale, hi * scale)
-            spin.setDecimals(decimals)
-            spin.setKeyboardTracking(False)
-            spin.setFixedWidth(48)
-            spin.setAlignment(Qt.AlignRight)
-            spin.valueChanged.connect(lambda v, k=kind, sc=scale: self._from_slider(k, v / sc))
+            spin = ValueField(kind, decimals, scale)
+            spin.valueChanged.connect(lambda v, k=kind, sc=scale: self._from_field(k, v / sc))
             unit_lab = QLabel(unit)
             unit_lab.setFixedWidth(12)
             row.addWidget(lab)
@@ -521,7 +560,7 @@ class OklchDocker(DockWidget):
             row.addSpacing(-4)
             row.addWidget(unit_lab)
             rows.addLayout(row)
-            self.sliders[kind], self.spins[kind] = slider, (spin, scale)
+            self.sliders[kind], self.spins[kind], self.labels[kind] = slider, spin, lab
         self.setWidget(root)
 
         self.timer = QTimer(self)
@@ -536,24 +575,51 @@ class OklchDocker(DockWidget):
     def set_lch(self, L, C, h, send):
         L, h = min(1.0, max(0.0, L)), h % 360.0
         self.lch = (L, min(C, oklab.max_chroma(L, h)), h)
-        for kind, value in zip("LCh", self.lch):
-            spin, scale = self.spins[kind]
-            spin.blockSignals(True)
-            spin.setValue(value * scale)
-            spin.blockSignals(False)
-            self.sliders[kind].update()
-        self.spins["C"][0].setToolTip("Max in sRGB at this L and h: %.3f" % oklab.max_chroma(L, h))
+        self._refresh_rows()
+        self.spins["C"].setToolTip("Max in sRGB at this L and h: %.3f" % oklab.max_chroma(L, h))
         self.wheel.update()
         self.swatch.update()
         if send and not self._send_linked():
             self._send(oklab.oklch_to_srgb(*self.lch))
 
+    def reference(self):
+        """The base color while the relative one is edited here, else None."""
+        slot = self.relative_slot()
+        return _pairs[self._window()].base if slot and slot == self.active else None
+
+    def _refresh_rows(self):
+        """Sliders and fields: the color, or its offset while it is the relative one."""
+        base = self.reference()
+        offset = shared_link().offset if base else None
+        shown = (self.lch, self.want_c, base, offset)
+        if shown == self.shown:
+            return
+        self.shown = shown
+        for kind, value in zip("LCh", offset or self.lch):
+            self.labels[kind].setText("\u0394" + kind if base else kind)
+            self.spins[kind].show_value(value, base is not None)
+            self.sliders[kind].update()
+
     def _from_wheel(self, L, C, h):
-        if h == self.lch[2]:
-            self.want_c = C              # triangle pick: this chroma is the one asked for
-        self.set_lch(L, self.want_c if h != self.lch[2] else C, h, send=True)
+        if h != self.lch[2]:
+            self._from_slider("h", h)
+            return
+        self.want_c = C                  # triangle pick: this chroma is the one asked for
+        self.set_lch(L, C, h, send=True)
+
+    def _from_field(self, kind, v):
+        if self.spins[kind].signed:
+            shared_link().set_channel(kind, v)
+            self._offset_edited()
+        else:
+            self._from_slider(kind, v)
 
     def _from_slider(self, kind, v):
+        pair = self._pair()
+        if pair and self.active == pair.relative_slot:
+            shared_link().take_channel(pair.base, kind, v)
+            self._offset_edited()
+            return
         L, C, h = self.lch
         if kind == "L":
             self.set_lch(v, self.want_c, h, send=True)
@@ -678,10 +744,13 @@ class OklchDocker(DockWidget):
             self.other_rgb = other_rgb
             self.swatch.update()
         self.sent_rgb = None
+        if self.active == pair.relative_slot:
+            self.want_c = link.asked(pair.base)[1]
+        elif lch != self.lch and not picking:
+            self.want_c = lch[1]
         if lch != self.lch:
-            if not picking:
-                self.want_c = lch[1] if self.active == pair.base_slot else link.asked(pair.base)[1]
             self.set_lch(*lch, send=False)
+        self._refresh_rows()             # the base or the offset can change alone
 
     def _changed(self, pair):
         shared_link().base_slot = pair.base_slot
@@ -703,6 +772,7 @@ class OklchDocker(DockWidget):
             link.start(fg, bg)
             self._poll_krita(force=True)
         self.sent_rgb = None
+        self._refresh_rows()
         self.swatch.update()
         self.save_timer.start(SAVE_MS)
 
@@ -725,6 +795,8 @@ class OklchDocker(DockWidget):
             pair = self._pair()
             if pair:
                 self._show(pair)
+            else:
+                self._refresh_rows()
             return pair is not None
         if not force and not self.isVisible():
             return False
