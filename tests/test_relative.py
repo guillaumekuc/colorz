@@ -66,6 +66,38 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(relative.limit_hue(300, 340, 20), 340)
         self.assertEqual(relative.limit_hue(200, 0, 360), 200)
 
+    def test_floor_holds_while_the_base_darkens_and_lets_go_after(self):
+        link = Link()
+        link.offset = (-0.3, 0.0, 0.0)
+        link.set_limit("L", 0, 0.35)
+        for base_L, expected in ((0.8, 0.5), (0.5, 0.35), (0.2, 0.35), (0.8, 0.5)):
+            self.assertAlmostEqual(link.result((base_L, 0.02, 60.0))[0], expected)
+        self.assertEqual(link.offset, (-0.3, 0.0, 0.0))
+        link.clear_limits("L")
+        self.assertAlmostEqual(link.result((0.5, 0.02, 60.0))[0], 0.2)
+
+    def test_set_limit_keeps_min_below_max(self):
+        link = Link()
+        link.set_limit("L", 1, 0.4)
+        link.set_limit("L", 0, 0.6)
+        self.assertEqual(link.limits["L"], (0.6, 0.6))
+        link.set_limit("L", 1, 0.3)
+        self.assertEqual(link.limits["L"], (0.3, 0.3))
+        link.set_limit("h", 0, 340.0)
+        link.set_limit("h", 1, 20.0)
+        self.assertEqual(link.limits["h"], (340.0, 20.0))
+
+    def test_outside(self):
+        link = Link()
+        for kind in "LCh":
+            self.assertEqual(link.outside(kind), [])
+        link.set_limit("L", 0, 0.2)
+        self.assertEqual(link.outside("L"), [(0.0, 0.2)])
+        link.set_limit("L", 1, 0.9)
+        self.assertEqual(link.outside("L"), [(0.0, 0.2), (0.9, 1.0)])
+        link.limits["h"] = (340.0, 20.0)
+        self.assertEqual(link.outside("h"), [(20.0, 340.0)])
+
     def test_start_from_either_slot(self):
         dark = (0.5, 0.05, 90.0)
         for slot in ("fg", "bg"):

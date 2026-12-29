@@ -83,6 +83,27 @@ class Link:
         i = "LCh".index(kind)
         self.offset = self.offset[:i] + (delta,) + self.offset[i + 1:]
 
+    def set_limit(self, kind, end, value):
+        """Set the min (end 0) or max (end 1) of one channel. The offset is untouched, so
+        the color comes back when the limit goes. L and C: a min above the max moves the
+        max with it, and the reverse; hue limits may cross 0."""
+        limits = list(self.limits[kind])
+        limits[end] = value
+        if kind != "h" and limits[0] > limits[1]:
+            limits[1 - end] = value
+        self.limits[kind] = tuple(limits)
+
+    def clear_limits(self, kind):
+        self.limits[kind] = NO_LIMITS[kind]
+
+    def outside(self, kind):
+        """The ranges of a channel its limits rule out, as (from, to) pairs."""
+        lo, hi = self.limits[kind]
+        first, last = NO_LIMITS[kind]
+        if kind == "h" and lo > hi:         # the allowed arc crosses 0
+            return [(hi, lo)]
+        return [(a, b) for a, b in ((first, lo), (hi, last)) if b > a]
+
     def start(self, base, relative, base_slot):
         """Link two colors as they are: the offset is their difference, no limits."""
         self.on = True
