@@ -87,6 +87,15 @@ class LinkTest(unittest.TestCase):
         link.set_limit("h", 1, 20.0)
         self.assertEqual(link.limits["h"], (340.0, 20.0))
 
+    def test_end_beside(self):
+        link = Link()
+        self.assertEqual(link.end_beside("L", 0.2, 0.5), 0)
+        self.assertEqual(link.end_beside("L", 0.8, 0.5), 1)
+        self.assertEqual(link.end_beside("h", 345.0, 5.0), 1)   # no limits: along the slider
+        link.limits["h"] = (340.0, 20.0)
+        self.assertEqual(link.end_beside("h", 345.0, 5.0), 0)   # allowed arc crosses 0
+        self.assertEqual(link.end_beside("h", 10.0, 350.0), 1)
+
     def test_outside(self):
         link = Link()
         for kind in "LCh":
