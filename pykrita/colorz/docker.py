@@ -549,6 +549,7 @@ class FgBgSwatch(QWidget):
     toggle_link = pyqtSignal()
     edit_offset = pyqtSignal()
     S = 30          # square size
+    R = 3           # corner radius
 
     def __init__(self, picker):
         super().__init__()
@@ -584,18 +585,18 @@ class FgBgSwatch(QWidget):
         active = picker.active
         inactive = "bg" if active == "fg" else "fg"
         p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
         p.setPen(QPen(self.palette().mid().color(), 1))
         p.setBrush(QColor.fromRgbF(*picker.other_rgb))
-        p.drawRect(rects[inactive].adjusted(0.5, 0.5, -0.5, -0.5))
+        p.drawRoundedRect(rects[inactive].adjusted(0.5, 0.5, -0.5, -0.5), self.R, self.R)
         # Active color in front: dark outline outside, light inside, like the markers.
         p.setPen(QPen(QColor(0, 0, 0), 1))
         p.setBrush(QColor.fromRgbF(*own))
-        p.drawRect(rects[active].adjusted(0.5, 0.5, -0.5, -0.5))
+        p.drawRoundedRect(rects[active].adjusted(0.5, 0.5, -0.5, -0.5), self.R, self.R)
         p.setPen(QPen(QColor(255, 255, 255, 230), 1))
         p.setBrush(Qt.NoBrush)
-        p.drawRect(rects[active].adjusted(1.5, 1.5, -1.5, -1.5))
+        p.drawRoundedRect(rects[active].adjusted(1.5, 1.5, -1.5, -1.5), self.R - 1, self.R - 1)
 
-        p.setRenderHint(QPainter.Antialiasing)
         linked = shared_link().on
         pal = self.palette()
         off = pal.windowText().color()  # not mid(): it is almost the window color in dark themes
