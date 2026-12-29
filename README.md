@@ -17,19 +17,19 @@ Colors are sRGB: Krita converts them to the image's color space. Pure Python, no
 Close Krita (it rewrites its settings on exit), then:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Install-OklchPicker.ps1
+powershell -ExecutionPolicy Bypass -File .\Install-Colorz.ps1
 ```
 
 Start Krita, then **Settings → Dockers → Colorz**. Remove with `-Uninstall`. Other systems: copy `pykrita/*` into Krita's `pykrita` resource folder and enable *Colorz* in *Configure Krita → Python Plugin Manager*.
 
 | File | Installed to |
 |---|---|
-| `pykrita/oklch_picker.desktop`, `pykrita/oklch_picker/` | `%APPDATA%\krita\pykrita\` |
-| `[python] enable_oklch_picker=true` | `%LOCALAPPDATA%\kritarc` (backup `kritarc.bak-oklch-<time>` first) |
+| `pykrita/colorz.desktop`, `pykrita/colorz/` | `%APPDATA%\krita\pykrita\` |
+| `[python] enable_colorz=true` | `%LOCALAPPDATA%\kritarc` (backup `kritarc.bak-colorz-<time>` first) |
 
 ## Develop
-- `Install-OklchPicker.ps1 -Link` (once, Krita closed): links the installed plugin to this folder instead of copying it, so a restart of Krita loads your changes.
-- `pykrita/oklch_picker/oklab.py`: conversions, gamut test, max chroma (binary search). Tests: `python -m unittest discover -s tests`.
-- `pykrita/oklch_picker/relative.py`: the link's offset, limits and swap detection, no Krita import (tested too).
-- `pykrita/oklch_picker/docker.py`: the docker.
+- `Install-Colorz.ps1 -Link` (once, Krita closed): links the installed plugin to this folder instead of copying it, so a restart of Krita loads your changes.
+- `pykrita/colorz/oklab.py`: conversions, gamut test, max chroma (binary search). Tests: `python -m unittest discover -s tests`.
+- `pykrita/colorz/relative.py`: the link's offset, limits and swap detection, no Krita import (tested too).
+- `pykrita/colorz/docker.py`: the docker.
 - OKLab: Björn Ottosson, [A perceptual color space for image processing](https://bottosson.github.io/posts/oklab/), 2020-12-23.

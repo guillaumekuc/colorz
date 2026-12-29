@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Service
 ServiceTypes=Krita/PythonPlugin
-X-KDE-Library=oklch_picker
+X-KDE-Library=colorz
 X-Python-2-Compatible=false
 Name=Colorz
 Comment=OKLCH color picker docker: hue ring, lightness and chroma triangle, L, C, h sliders

@@ -53,7 +53,7 @@ _pairs = {}             # Krita window -> relative.Pair, while linked
 def shared_link():
     global _link
     if _link is None:
-        _link = relative.Link.loads(Krita.instance().readSetting("oklch_picker", "link", ""))
+        _link = relative.Link.loads(Krita.instance().readSetting("colorz", "link", ""))
     return _link
 
 _ring_stops = None
@@ -1016,7 +1016,7 @@ class OklchDocker(DockWidget):
         self.save_timer.start(SAVE_MS)
 
     def _save_link(self):
-        Krita.instance().writeSetting("oklch_picker", "link", shared_link().dumps())
+        Krita.instance().writeSetting("colorz", "link", shared_link().dumps())
 
     def _toggle_link(self):
         link = shared_link()
