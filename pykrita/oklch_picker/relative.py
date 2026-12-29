@@ -93,6 +93,15 @@ class Link:
             limits[1 - end] = value
         self.limits[kind] = tuple(limits)
 
+    def end_beside(self, kind, value, color):
+        """Which limit a value stands for, seen from the color: the min (0) below it, the
+        max (1) above. When the hue limits cross 0, by the shorter way around."""
+        lo, hi = self.limits[kind]
+        gap = value - color
+        if kind == "h" and lo > hi:
+            gap = wrap(gap)
+        return 0 if gap < 0 else 1
+
     def clear_limits(self, kind):
         self.limits[kind] = NO_LIMITS[kind]
 
