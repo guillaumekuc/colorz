@@ -378,8 +378,10 @@ class FgBgSwatch(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         linked = shared_link().on
         pal = self.palette()
+        off = pal.windowText().color()  # not mid(): it is almost the window color in dark themes
+        off.setAlpha(170)
         self._draw_link(p, self._link_rect().adjusted(2, 2, -2, -2),
-                        pal.highlight().color() if linked else pal.mid().color(), 1.5)
+                        pal.highlight().color() if linked else off, 1.5)
         slot = picker.relative_slot()
         if slot:                        # in the outer corner, visible even when behind
             r = rects[slot]
