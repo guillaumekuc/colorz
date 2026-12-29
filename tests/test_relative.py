@@ -138,46 +138,59 @@ class LinkTest(unittest.TestCase):
 
     def test_aim_turns_each_hue_its_shorter_way(self):
         link = Link()
-        link.offset, link.aim = (0.0, 0.0, 30.0), "warm"
-        for base, warm, cool in ((142.0, 112.0, 172.0), (330.0, 0.0, 300.0), (264.0, 294.0, 240.0),
+        link.offset, link.aimed = (0.0, 0.0, 30.0), True
+        for base, orange, blue in ((142.0, 112.0, 172.0), (330.0, 0.0, 300.0), (264.0, 294.0, 240.0),
                                  (50.0, 60.0, 20.0), (60.0, 60.0, 30.0)):
-            for link.aim, expected in (("warm", warm), ("cool", cool)):
+            for link.target, expected in ((60.0, orange), (240.0, blue)):
                 h = link.result((0.6, 0.05, base))[2]
                 self.assertAlmostEqual(relative.wrap(h - expected), 0.0)
         self.assertEqual(link.offset, (0.0, 0.0, 30.0))
 
     def test_aimed_picks(self):
         link = Link()
-        link.aim = "warm"
+        link.aimed, link.target = True, 60.0
         green = (0.6, 0.05, 142.0)
         for value, amount in ((122.0, 20.0), (160.0, 0.0), (30.0, 82.0), (60.0, 82.0)):
             link.take_channel(green, "h", value)
             self.assertAlmostEqual(link.offset[2], amount)
 
-    def test_aim_keeps_its_amount_at_the_pole(self):
+    def test_aim_keeps_its_amount_at_the_target(self):
         link = Link()
-        link.offset, link.aim = (0.0, 0.0, 30.0), "warm"
-        near_pole = (0.6, 0.05, 50.0)
-        link.take(near_pole, (0.5, 0.04, link.result(near_pole)[2]))     # L and C picked
+        link.offset, link.aimed, link.target = (0.0, 0.0, 30.0), True, 60.0
+        near_target = (0.6, 0.05, 50.0)
+        link.take(near_target, (0.5, 0.04, link.result(near_target)[2]))     # L and C picked
         self.assertEqual(link.offset[2], 30.0)
 
-    def test_next_aim(self):
+    def test_aiming_first_moves_nothing(self):
+        green = (0.6, 0.05, 142.0)
+        for delta in (30.0, -30.0, 0.0):
+            link = Link()
+            link.offset = (0.0, 0.0, delta)
+            link.set_aimed(green, True)
+            self.assertEqual((link.target, link.offset[2]), (142.0 + delta, abs(delta)))
+            self.assertAlmostEqual(link.result(green)[2], 142.0 + delta)
+            link.set_aimed(green, False)
+            self.assertEqual((link.offset[2], link.target), (delta, 142.0 + delta))
+
+    def test_target_forces_the_direction(self):
         link = Link()
         green = (0.6, 0.05, 142.0)
         link.offset = (0.0, 0.0, 30.0)
-        seen = []
-        for _ in range(3):
-            link.next_aim(green)
-            seen.append((link.aim, link.offset[2], round(link.result(green)[2], 6)))
-        self.assertEqual(seen, [("warm", 30.0, 112.0), ("cool", 30.0, 172.0), (None, 30.0, 172.0)])
+        for target, hue in ((60.0, 112.0), (240.0, 172.0), (150.0, 150.0), (330.0, 112.0), (300.0, 172.0)):
+            link.set_target(green, target)
+            self.assertTrue(link.aimed)
+            self.assertAlmostEqual(link.result(green)[2], hue)
+            self.assertEqual(link.offset[2], 30.0)      # stopped at 150, the amount stays
+        link.set_target(green, 360.0)
+        self.assertEqual(link.target, 0.0)
 
     def test_start_drops_an_aim_that_cannot_lead_there(self):
         green = (0.6, 0.05, 142.0)
-        for hue, aim, offset in ((120.0, "warm", 22.0), (170.0, None, 28.0)):
+        for hue, aimed, offset in ((120.0, True, 22.0), (170.0, False, 28.0)):
             link = Link()
-            link.aim = "warm"
+            link.aimed, link.target = True, 60.0
             link.start(green, (0.5, 0.05, hue), "fg")
-            self.assertEqual(link.aim, aim)
+            self.assertEqual((link.aimed, link.target), (aimed, 60.0))
             self.assertAlmostEqual(link.offset[2], offset)
             self.assertAlmostEqual(link.result(green)[2], hue)
 
@@ -214,6 +227,7 @@ class LinkTest(unittest.TestCase):
         link = Link.loads('{"on": true, "base": "bg", "offset": [0, 0, 0], '
                           '"limits": {"L": [0, 1], "C": [0, 0.4], "h": [0, 360]}}')
         self.assertEqual((link.on, link.base_slot, link.start_slot), (True, "bg", "fg"))
+        self.assertEqual((link.aimed, link.target), (False, None))
 
     def test_save_and_load(self):
         link = Link()
@@ -221,9 +235,9 @@ class LinkTest(unittest.TestCase):
         link.base_slot = "fg"                   # swapped since
         link.limits["L"] = (0.1, 0.9)
         link.set_scaled(LIT, "C", True)
-        link.aim = "cool"
+        link.set_target(LIT, 250.0)
         back = Link.loads(link.dumps())
-        self.assertEqual(back.aim, "cool")
+        self.assertEqual((back.aimed, back.target), (True, 250.0))
         self.assertEqual(back.scaled, frozenset("C"))
         self.assertEqual((back.on, back.base_slot, back.start_slot, back.offset, back.limits),
                          (True, "fg", "bg", link.offset, link.limits))
