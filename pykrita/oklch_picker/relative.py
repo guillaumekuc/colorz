@@ -1,5 +1,6 @@
 """Relative color: one of Krita's two colors defined from the other, per OKLCH channel:
-an offset (base + delta), or for L and C a scale (base x factor).
+an offset (base + delta), or for L and C a scale (base x factor), or for h a shift
+toward the warm or the cool hues, whichever way around that is from the base.
 
 No Krita or Qt here, so it is tested like oklab.py. Colors are (L, C, h) with L in
 0..1 and h in degrees; "rgb" is sRGB 0..1; a slot is "fg" or "bg".
@@ -9,6 +10,7 @@ Pair remembers which slot holds the base, and works out from each new reading
 whether the colors were swapped, reset or changed.
 """
 import json
+import math
 
 try:
     from . import oklab
@@ -19,6 +21,8 @@ NEAR = 1.5 / 255            # two readings of the same color
 NO_LIMITS = {"L": (0.0, 1.0), "C": (0.0, oklab.C_MAX), "h": (0.0, 360.0)}
 NO_BASE = 1e-3              # an L or C of the base too small to scale from
 MAX_FACTOR = 10.0
+POLES = {"warm": 60.0, "cool": 240.0}   # orange, and the blue opposite it
+SAME_HUE = 0.5              # degrees
 BLACK, WHITE = (0.0, 0.0, 0.0), (1.0, 1.0, 1.0)
 
 
@@ -52,6 +56,7 @@ class Link:
         self.start_slot = "fg"              # where it was when linked, for other windows
         self.offset = (0.0, 0.0, 0.0)       # as typed or picked, never read back
         self.scaled = frozenset()           # channels ("L", "C") whose offset is a factor
+        self.aim = None                     # "warm" or "cool": the hue shifts toward that pole
         self.limits = dict(NO_LIMITS)       # min/max of the result, per channel
 
     def limited(self, lch):
@@ -61,8 +66,18 @@ class Link:
 
     def _applied(self, base):
         """The base with the offset or factor of each channel, before the limits."""
-        return tuple(b * d if k in self.scaled else b + d
-                     for k, b, d in zip("LCh", base, self.offset))
+        L, C = (b * d if k in self.scaled else b + d
+                for k, b, d in zip("LC", base, self.offset))
+        return L, C, base[2] + self._turn(base[2])
+
+    def _turn(self, h):
+        """Degrees the hue h turns by. With an aim, toward its pole by the shorter way
+        and never past it, so a hue near the pole turns less."""
+        amount = self.offset[2]
+        if not self.aim:
+            return amount
+        way = wrap(POLES[self.aim] - h)
+        return math.copysign(min(amount, abs(way)), way)
 
     def _between(self, kind, base, value):
         """The offset or factor that leads from one channel of the base to value. Nothing
@@ -72,7 +87,18 @@ class Link:
             if base[i] < NO_BASE:
                 return self.offset[i]
             return min(MAX_FACTOR, max(0.0, value / base[i]))
-        return wrap(value - base[i]) if kind == "h" else value - base[i]
+        if kind != "h":
+            return value - base[i]
+        if not self.aim:
+            return wrap(value - base[i])
+        # The direction is locked: a hue out of reach stands for the nearer end, the base
+        # or the pole. At the pole, an amount that already leads there stays.
+        way = wrap(POLES[self.aim] - base[i])
+        ahead = (value - base[i]) * math.copysign(1.0, way) % 360.0
+        if ahead > abs(way):
+            ahead = abs(way) if ahead - abs(way) <= 360.0 - ahead else 0.0
+        stays = abs(way) - ahead < SAME_HUE and self.offset[i] >= abs(way)
+        return self.offset[i] if stays else ahead
 
     def set_scaled(self, base, kind, on):
         """Define L or C as a factor of the base, or as an offset again. The relative color
@@ -84,6 +110,19 @@ class Link:
         self.scaled = self.scaled ^ {kind}
         self.set_channel(kind, 1.0 if on else 0.0)
         self.set_channel(kind, self._between(kind, base, value))
+
+    def next_aim(self, base):
+        """Go from a hue offset to a shift toward warm, then toward cool, then back to an
+        offset. The amount stays; back as an offset, the color does not move."""
+        turn = self._turn(base[2])
+        if self.aim is None:
+            self.aim = "warm"
+            self.set_channel("h", abs(turn))
+        elif self.aim == "warm":
+            self.aim = "cool"
+        else:
+            self.aim = None
+            self.set_channel("h", turn)
 
     def reset_default(self):
         """The offset from black to white. Black has no lightness to scale: L is an offset."""
@@ -149,7 +188,8 @@ class Link:
 
     def start(self, base, relative, base_slot):
         """Link two colors as they are: the offset is their difference, no limits. A
-        channel stays scaled if a factor can lead from one color to the other."""
+        channel stays scaled, and the hue aimed, if that can lead from one color to the
+        other."""
         self.on = True
         self.base_slot = self.start_slot = base_slot
         self.limits = dict(NO_LIMITS)
@@ -157,11 +197,14 @@ class Link:
         reached = self.asked(base)
         self.scaled = frozenset(k for k in self.scaled
                                 if abs(reached["LCh".index(k)] - relative["LCh".index(k)]) < NO_BASE)
+        if abs(wrap(reached[2] - relative[2])) >= NO_BASE:
+            self.aim = None
         self.take(base, relative)
 
     def dumps(self):
         return json.dumps({"on": self.on, "base": self.base_slot, "start": self.start_slot,
                            "offset": self.offset, "scaled": sorted(self.scaled),
+                           "aim": self.aim,
                            "limits": self.limits})
 
     @classmethod
@@ -172,13 +215,15 @@ class Link:
             d = json.loads(text)
             offset = tuple(float(v) for v in d["offset"])
             limits = {k: (float(d["limits"][k][0]), float(d["limits"][k][1])) for k in "LCh"}
-            start = d.get("start", "fg")    # these two: not in links saved by older versions
+            start = d.get("start", "fg")    # these three: not in links saved by older versions
             scaled = frozenset(d.get("scaled", ()))
-            if not scaled <= {"L", "C"}:
+            aim = d.get("aim")
+            if not scaled <= {"L", "C"} or aim not in (None, "warm", "cool"):
                 return link
             if len(offset) != 3 or d["base"] not in ("fg", "bg") or start not in ("fg", "bg"):
                 return link
             link.offset, link.scaled, link.limits = offset, scaled, limits
+            link.aim = aim
             link.base_slot, link.start_slot, link.on = d["base"], start, bool(d["on"])
         except (ValueError, KeyError, TypeError, IndexError):
             pass
