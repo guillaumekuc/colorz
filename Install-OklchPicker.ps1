@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-  Installs the OKLCH Color Picker plugin into Krita (Windows), or removes it.
+  Installs the Colorz plugin (OKLCH color picker) into Krita (Windows), or removes it.
 .DESCRIPTION
   Copies pykrita\ into %APPDATA%\krita\pykrita and enables the plugin in kritarc
   ([python] enable_oklch_picker=true). Close Krita first: it rewrites kritarc on exit.
-  Then show the docker: Settings > Dockers > OKLCH Color.
+  Then show the docker: Settings > Dockers > Colorz.
 .PARAMETER Link
   For development: links the plugin folder to this repo instead of copying it, so a
   restart of Krita is enough to load a change. Run again without -Link to go back to a copy.
@@ -86,4 +86,4 @@ if ($Uninstall) {
 
 [IO.File]::WriteAllText($KritarcPath, ($lines -join $eol), (New-Object Text.UTF8Encoding $false))
 Write-Host "Updated $KritarcPath"
-if (-not $Uninstall) { Write-Host 'Done. Start Krita, then Settings > Dockers > OKLCH Color.' }
+if (-not $Uninstall) { Write-Host 'Done. Start Krita, then Settings > Dockers > Colorz.' }

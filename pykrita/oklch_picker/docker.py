@@ -1,4 +1,4 @@
-"""OKLCH color picker docker.
+"""Colorz: OKLCH color picker docker.
 
 - Ring: hue, each at its most chromatic sRGB color; fixed, like Krita's ring.
   sRGB red sits at 9 o'clock and hue runs clockwise, as in Krita's selector.
@@ -737,7 +737,7 @@ class OffsetEditor(QWidget):
 class OklchDocker(DockWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("OKLCH Color")
+        self.setWindowTitle("Colorz")
         self.lch = (0.7, 0.12, 250.0)
         self.want_c = 0.12        # chroma asked for; shown C is clipped to the gamut
         self.sent_rgb = None      # last color sent to Krita, to ignore its echo

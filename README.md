@@ -1,4 +1,4 @@
-# OKLCH Color Picker for Krita
+# Colorz: OKLCH color picker for Krita
 
 A Krita docker that picks colors in OKLCH, which Krita's own selectors do not offer (Krita 5.3.2: HSV, HSL, HSI, HSY' only). Equal steps in L look equally lighter whatever the hue, so value studies and palettes hold together.
 
@@ -20,7 +20,7 @@ Close Krita (it rewrites its settings on exit), then:
 powershell -ExecutionPolicy Bypass -File .\Install-OklchPicker.ps1
 ```
 
-Start Krita, then **Settings → Dockers → OKLCH Color**. Remove with `-Uninstall`. Other systems: copy `pykrita/*` into Krita's `pykrita` resource folder and enable *OKLCH Color Picker* in *Configure Krita → Python Plugin Manager*.
+Start Krita, then **Settings → Dockers → Colorz**. Remove with `-Uninstall`. Other systems: copy `pykrita/*` into Krita's `pykrita` resource folder and enable *Colorz* in *Configure Krita → Python Plugin Manager*.
 
 | File | Installed to |
 |---|---|
