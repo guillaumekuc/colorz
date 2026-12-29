@@ -99,6 +99,21 @@ def cusp(h, iterations=32):
     return L, max_chroma(L, h)
 
 
+def lightness_with(C, L, h, cusp_L, steps=16):
+    """The lightness nearest to L where chroma C is still inside sRGB. cusp_L is the hue's
+    cusp(h)[0], returned if no lightness holds that much chroma."""
+    if max_chroma(L, h) >= C:
+        return L
+    out, fits = L, cusp_L
+    for _ in range(steps):
+        mid = (out + fits) / 2
+        if max_chroma(mid, h) >= C:
+            fits = mid
+        else:
+            out = mid
+    return fits
+
+
 def to_hex(rgb):
     return "#" + "".join("%02x" % round(c * 255) for c in rgb)
 

@@ -43,6 +43,19 @@ class OklabTest(unittest.TestCase):
         self.assertLess(oklab.cusp(264.05)[0], 0.5)
         self.assertGreater(oklab.cusp(109.77)[0], 0.9)
 
+    def test_lightness_with_chroma(self):
+        for h in (30, 110, 200, 265):
+            Lc, Cc = oklab.cusp(h)
+            C = Cc * 0.6
+            self.assertEqual(oklab.lightness_with(C, Lc, h, Lc), Lc)
+            for asked in (0.0, 1.0):
+                L = oklab.lightness_with(C, asked, h, Lc)
+                self.assertGreaterEqual(oklab.max_chroma(L, h), C)
+                past = L + (0.01 if asked else -0.01)
+                self.assertLess(oklab.max_chroma(past, h), C)
+            self.assertEqual(oklab.lightness_with(0.0, 1.0, h, Lc), 1.0)
+            self.assertAlmostEqual(oklab.lightness_with(Cc + 0.05, 1.0, h, Lc), Lc, places=3)
+
     def test_grey_keeps_hue(self):
         self.assertEqual(oklab.srgb_to_oklch(0.5, 0.5, 0.5, hue_if_grey=123.0)[2], 123.0)
 
