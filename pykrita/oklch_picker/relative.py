@@ -1,4 +1,5 @@
-"""Relative color: one of Krita's two colors defined as an OKLCH offset from the other.
+"""Relative color: one of Krita's two colors defined from the other, per OKLCH channel:
+an offset (base + delta), or for L and C a scale (base x factor).
 
 No Krita or Qt here, so it is tested like oklab.py. Colors are (L, C, h) with L in
 0..1 and h in degrees; "rgb" is sRGB 0..1; a slot is "fg" or "bg".
@@ -16,6 +17,8 @@ except ImportError:         # tests import this file on its own
 
 NEAR = 1.5 / 255            # two readings of the same color
 NO_LIMITS = {"L": (0.0, 1.0), "C": (0.0, oklab.C_MAX), "h": (0.0, 360.0)}
+NO_BASE = 1e-3              # an L or C of the base too small to scale from
+MAX_FACTOR = 10.0
 BLACK, WHITE = (0.0, 0.0, 0.0), (1.0, 1.0, 1.0)
 
 
@@ -48,6 +51,7 @@ class Link:
         self.base_slot = "fg"               # where the base was last, for the next session
         self.start_slot = "fg"              # where it was when linked, for other windows
         self.offset = (0.0, 0.0, 0.0)       # as typed or picked, never read back
+        self.scaled = frozenset()           # channels ("L", "C") whose offset is a factor
         self.limits = dict(NO_LIMITS)       # min/max of the result, per channel
 
     def limited(self, lch):
@@ -55,9 +59,40 @@ class Link:
         (l0, l1), (c0, c1) = self.limits["L"], self.limits["C"]
         return (min(l1, max(l0, L)), min(c1, max(c0, C)), limit_hue(h, *self.limits["h"]))
 
+    def _applied(self, base):
+        """The base with the offset or factor of each channel, before the limits."""
+        return tuple(b * d if k in self.scaled else b + d
+                     for k, b, d in zip("LCh", base, self.offset))
+
+    def _between(self, kind, base, value):
+        """The offset or factor that leads from one channel of the base to value. Nothing
+        scales up from 0 (C of a grey, L of black): the factor stays as it is there."""
+        i = "LCh".index(kind)
+        if kind in self.scaled:
+            if base[i] < NO_BASE:
+                return self.offset[i]
+            return min(MAX_FACTOR, max(0.0, value / base[i]))
+        return wrap(value - base[i]) if kind == "h" else value - base[i]
+
+    def set_scaled(self, base, kind, on):
+        """Define L or C as a factor of the base, or as an offset again. The relative color
+        does not move, unless the base has nothing to scale (factor 1)."""
+        if kind not in ("L", "C") or on == (kind in self.scaled):
+            return
+        i = "LCh".index(kind)
+        value = self._applied(base)[i]
+        self.scaled = self.scaled ^ {kind}
+        self.set_channel(kind, 1.0 if on else 0.0)
+        self.set_channel(kind, self._between(kind, base, value))
+
+    def reset_default(self):
+        """The offset from black to white. Black has no lightness to scale: L is an offset."""
+        self.scaled = self.scaled - {"L"}
+        self.offset = (1.0, 1.0 if "C" in self.scaled else 0.0, 0.0)
+
     def asked(self, base):
-        """Base + offset within the limits; the chroma may be out of sRGB."""
-        return self.limited(tuple(b + d for b, d in zip(base, self.offset)))
+        """The relative color within the limits; the chroma may be out of sRGB."""
+        return self.limited(self._applied(base))
 
     def result(self, base):
         """The relative color: asked(), with only the chroma lowered to fit sRGB."""
@@ -66,8 +101,8 @@ class Link:
 
     def take(self, base, picked):
         """Store a picked color as the offset from base."""
-        L, C, h = self.limited(picked)
-        self.offset = (L - base[0], C - base[1], wrap(h - base[2]))
+        self.offset = tuple(self._between(k, base, v)
+                            for k, v in zip("LCh", self.limited(picked)))
 
     def take_channel(self, base, kind, value):
         """Store one picked channel; the other two offsets stay exact, even where the
@@ -75,11 +110,10 @@ class Link:
         picked = list(self.asked(base))
         i = "LCh".index(kind)
         picked[i] = value
-        delta = self.limited(picked)[i] - base[i]
-        self.set_channel(kind, wrap(delta) if kind == "h" else delta)
+        self.set_channel(kind, self._between(kind, base, self.limited(picked)[i]))
 
     def set_channel(self, kind, delta):
-        """Set one channel of the offset, as typed."""
+        """Set one channel of the offset (its factor if scaled), as typed."""
         i = "LCh".index(kind)
         self.offset = self.offset[:i] + (delta,) + self.offset[i + 1:]
 
@@ -114,15 +148,21 @@ class Link:
         return [(a, b) for a, b in ((first, lo), (hi, last)) if b > a]
 
     def start(self, base, relative, base_slot):
-        """Link two colors as they are: the offset is their difference, no limits."""
+        """Link two colors as they are: the offset is their difference, no limits. A
+        channel stays scaled if a factor can lead from one color to the other."""
         self.on = True
         self.base_slot = self.start_slot = base_slot
         self.limits = dict(NO_LIMITS)
         self.take(base, relative)
+        reached = self.asked(base)
+        self.scaled = frozenset(k for k in self.scaled
+                                if abs(reached["LCh".index(k)] - relative["LCh".index(k)]) < NO_BASE)
+        self.take(base, relative)
 
     def dumps(self):
         return json.dumps({"on": self.on, "base": self.base_slot, "start": self.start_slot,
-                           "offset": self.offset, "limits": self.limits})
+                           "offset": self.offset, "scaled": sorted(self.scaled),
+                           "limits": self.limits})
 
     @classmethod
     def loads(cls, text):
@@ -132,10 +172,13 @@ class Link:
             d = json.loads(text)
             offset = tuple(float(v) for v in d["offset"])
             limits = {k: (float(d["limits"][k][0]), float(d["limits"][k][1])) for k in "LCh"}
-            start = d.get("start", "fg")    # not in links saved by older versions
+            start = d.get("start", "fg")    # these two: not in links saved by older versions
+            scaled = frozenset(d.get("scaled", ()))
+            if not scaled <= {"L", "C"}:
+                return link
             if len(offset) != 3 or d["base"] not in ("fg", "bg") or start not in ("fg", "bg"):
                 return link
-            link.offset, link.limits = offset, limits
+            link.offset, link.scaled, link.limits = offset, scaled, limits
             link.base_slot, link.start_slot, link.on = d["base"], start, bool(d["on"])
         except (ValueError, KeyError, TypeError, IndexError):
             pass
@@ -167,7 +210,7 @@ class Pair:
         if not (crossed_fg and crossed_bg) and near(fg, BLACK) and near(bg, WHITE):
             self.base_slot, self.seen = "fg", now
             self.base = (0.0, 0.0, self.base[2])
-            link.offset = (1.0, 0.0, 0.0)
+            link.reset_default()
             return {"default"}
 
         events = set()
