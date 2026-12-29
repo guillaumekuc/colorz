@@ -8,7 +8,8 @@
   lines of equal L are straight; chroma runs from the grey edge (0) to the two
   outer edges (the sRGB gamut edge at that L). Every in-gamut color of the hue
   is in the triangle, chroma is stretched per row to fill it. Shift while dragging
-  keeps the lightness: only chroma changes.
+  keeps the lightness: only chroma changes. Ctrl keeps the chroma: only lightness
+  changes, as far as sRGB holds that chroma.
 - Sliders, one row each: L and C drawn at the other two current values; h is
   fixed (each hue at its cusp) so the hue stays readable at low chroma. Dragging
   past an end of h goes on from the other end.
@@ -127,8 +128,8 @@ class HueTriangle(QWidget):
         self.image = None
         self.image_key = None
         self.mode = None
-        self.held_L = None        # the lightness Shift keeps during a triangle drag
-        self.setToolTip("Hold Shift while dragging in the triangle to keep the lightness.")
+        self.held = None          # ("L" or "C", its value) kept during a triangle drag
+        self.setToolTip("Drag in the triangle with Shift to keep the lightness, with Ctrl to keep the chroma.")
         self.setMinimumSize(150, 150)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
@@ -269,18 +270,30 @@ class HueTriangle(QWidget):
         a = math.degrees(math.atan2(-(pos.y() - center.y()), pos.x() - center.x()))
         return (180 + HUE_AT_LEFT - a) % 360
 
-    def _handle(self, pos, keep_lightness):
+    @staticmethod
+    def _kept(e):
+        """The channel a modifier key keeps: Shift the lightness, Ctrl the chroma."""
+        if e.modifiers() & Qt.ShiftModifier:
+            return "L"
+        return "C" if e.modifiers() & Qt.ControlModifier else None
+
+    def _handle(self, pos, keep):
         center, R, T, K, W, Cu = self._geometry()
         L, C, h = self.picker.lch
         if self.mode == "ring":
             self.picked.emit(L, C, self._hue_at(pos, center))
-        elif self.mode == "triangle" and keep_lightness:
-            if self.held_L is None:
-                self.held_L = L
-            self.picked.emit(self.held_L, self.chroma_along(QPointF(pos), self.held_L), h)
-        elif self.mode == "triangle":
-            self.held_L = None
-            L, u = self.from_point(QPointF(pos), K, W, Cu)
+            return
+        if not self.held or self.held[0] != keep:
+            self.held = (keep, L if keep == "L" else C) if keep else None
+        if keep == "L":
+            L = self.held[1]
+            self.picked.emit(L, self.chroma_along(QPointF(pos), L), h)
+            return
+        L, u = self.from_point(QPointF(pos), K, W, Cu)
+        if keep == "C":
+            C = self.held[1]
+            self.picked.emit(oklab.lightness_with(C, L, h, self.Lc), C, h)
+        else:
             self.picked.emit(L, u * self.cmax_at(L), h)
 
     def mousePressEvent(self, e):
@@ -289,12 +302,12 @@ class HueTriangle(QWidget):
         center, R, T, _K, _W, _Cu = self._geometry()
         dist = math.hypot(e.pos().x() - center.x(), e.pos().y() - center.y())
         self.mode = "ring" if dist >= R - T - 2 else "triangle"
-        self.held_L = None
-        self._handle(e.pos(), bool(e.modifiers() & Qt.ShiftModifier))
+        self.held = None
+        self._handle(e.pos(), self._kept(e))
 
     def mouseMoveEvent(self, e):
         if e.buttons() & Qt.LeftButton and self.mode:
-            self._handle(e.pos(), bool(e.modifiers() & Qt.ShiftModifier))
+            self._handle(e.pos(), self._kept(e))
 
     def mouseReleaseEvent(self, _e):
         self.mode = None
