@@ -42,6 +42,8 @@ powershell -ExecutionPolicy Bypass -File .\Install-Colorz.ps1
 
 Start Krita, then **Settings → Dockers → Colorz**. Remove with `-Uninstall`. Other systems: copy `pykrita/*` into Krita's `pykrita` resource folder and enable *Colorz* in *Configure Krita → Python Plugin Manager*.
 
+Update: pull, then run the script again with Krita closed. An install under the first name, OKLCH Color Picker (`oklch_picker`), is replaced: its settings are kept, but show the docker again once.
+
 | File | Installed to |
 |---|---|
 | `pykrita/colorz.desktop`, `pykrita/colorz/` | `%APPDATA%\krita\pykrita\` |
