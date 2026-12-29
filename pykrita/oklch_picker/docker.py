@@ -15,7 +15,7 @@
   front, outlined). Nothing is swapped: Krita still paints with the foreground.
 - Link (the mark in the swatch's corner): the background becomes an offset from the
   foreground and follows it; X swaps the roles too. See relative.py.
-  While the relative color is edited, the sliders also mark the base (notches, not
+  While the relative color is edited, the sliders also mark the base (arrows, not
   movable) and the fields hold the offset.
 Picks go to the active one of Krita's two colors; a color set elsewhere is
 read back about 4 times a second. Colors are sRGB (Krita converts them to the
@@ -98,12 +98,16 @@ def _marker_line(p, a, b):
     p.drawLine(a, b)
 
 
-def _marker_notches(p, x, height):
-    """Reference position: a notch at each edge, open in the middle, unlike the
-    full line of the movable marker."""
-    n = 5
-    for y0, y1 in ((0, n), (height - n, height)):
-        _marker_line(p, QPointF(x, y0), QPointF(x, y1))
+def _marker_arrows(p, x, height):
+    """Reference position: an arrow at each edge pointing at it, another shape than
+    the full line of the movable marker."""
+    p.setPen(Qt.NoPen)
+    for half, depth, color in ((5.0, 6.5, QColor(0, 0, 0, 220)),
+                               (3.4, 4.4, QColor(255, 255, 255, 240))):
+        p.setBrush(color)
+        for edge, way in ((0, 1), (height, -1)):
+            p.drawPolygon(QPolygonF([QPointF(x - half, edge), QPointF(x + half, edge),
+                                     QPointF(x, edge + way * depth)]))
 
 
 class HueTriangle(QWidget):
@@ -320,7 +324,7 @@ class LchSlider(QWidget):
 
     def _draw_markers(self, p, value, base):
         if base:
-            _marker_notches(p, self._x(base["LCh".index(self.kind)]), self.height())
+            _marker_arrows(p, self._x(base["LCh".index(self.kind)]), self.height())
         x = self._x(value)
         _marker_line(p, QPointF(x, 0), QPointF(x, self.height()))
 
