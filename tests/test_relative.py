@@ -245,6 +245,36 @@ class LinkTest(unittest.TestCase):
         link.limits["h"] = (340.0, 20.0)
         self.assertEqual(link.outside("h"), [(20.0, 340.0)])
 
+    def test_start_keeps_the_shared_limits(self):
+        link = Link()
+        link.scaled = frozenset("L")
+        link.limits.update(L=(0.6, 1.0), h=(340.0, 20.0))
+        link.start(LIT, (0.5, 0.05, 90.0), "fg")
+        self.assertEqual((link.limits["L"], link.limits["h"]), ((0.6, 1.0), (0.0, 360.0)))
+        self.assertAlmostEqual(link.result(LIT)[0], 0.6)
+        self.assertEqual(link.scaled, frozenset("L"))
+        link.clear_limits("L")                  # the color comes back when the limit goes
+        for a, b in zip(link.result(LIT), (0.5, 0.05, 90.0)):
+            self.assertAlmostEqual(a, b)
+
+    def test_outside_range(self):
+        link = Link()
+        self.assertEqual(link.outside_range(LIT), [])
+        link.limits.update(L=(0.2, 0.6), C=(0.02, 0.05), h=(100.0, 200.0))
+        self.assertEqual(link.outside_range((0.4, 0.03, 60.0)), [])     # h is not shared
+        self.assertEqual(link.outside_range(LIT), [("L", 0.75, 0.6, 1), ("C", 0.10, 0.05, 1)])
+        self.assertEqual(link.outside_range((0.1, 0.03, 60.0)), [("L", 0.1, 0.2, 0)])
+        self.assertEqual(link.outside_range((0.4, 0.0, 60.0)), [("C", 0.0, 0.02, 0)])
+
+    def test_outside_range_leaves_rounding_and_the_gamut(self):
+        link = Link()
+        link.limits.update(L=(0.0, 0.75), C=(0.1, 0.4))
+        read = oklab.srgb_to_oklch(*rgb8(LIT))  # on both limits, read back from Krita
+        self.assertEqual(link.outside_range(read), [])
+        L, h = 0.97, 29.0                       # sRGB holds less than the min here
+        link.clear_limits("L")
+        self.assertEqual(link.outside_range((L, oklab.max_chroma(L, h), h)), [])
+
     def test_start_from_either_slot(self):
         dark = (0.5, 0.05, 90.0)
         for slot in ("fg", "bg"):

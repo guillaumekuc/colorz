@@ -33,6 +33,11 @@ def near(a, b):
     return max(abs(x - y) for x, y in zip(a, b)) <= NEAR
 
 
+def _fitted(L, C, h):
+    """sRGB of a color, its chroma lowered to fit."""
+    return oklab.oklch_to_srgb(L, min(C, oklab.max_chroma(L, h)), h)
+
+
 def wrap(degrees):
     """Hue difference as -180..180."""
     return (degrees + 180.0) % 360.0 - 180.0
@@ -47,7 +52,9 @@ def limit_hue(h, lo, hi):
 
 
 class Link:
-    """The offset and its limits: one for the whole app."""
+    """The offset and the limits: one for the whole app. The min/max of L and C are shared
+    by both colors, linked or not: the relative color never passes them, any other color
+    may (outside_range() tells). Those of h are for the relative color only."""
 
     def __init__(self):
         self.on = False
@@ -57,7 +64,7 @@ class Link:
         self.scaled = frozenset()           # channels ("L", "C") whose offset is a factor
         self.aimed = False                  # the hue shifts toward the target, not by an offset
         self.target = None                  # that hue, kept while not aimed; None: never set
-        self.limits = dict(NO_LIMITS)       # min/max of the result, per channel
+        self.limits = dict(NO_LIMITS)       # min/max, per channel
 
     def limited(self, lch):
         L, C, h = lch
@@ -155,9 +162,11 @@ class Link:
         return L, min(C, oklab.max_chroma(L, h)), h
 
     def take(self, base, picked):
-        """Store a picked color as the offset from base."""
-        self.offset = tuple(self._between(k, base, v)
-                            for k, v in zip("LCh", self.limited(picked)))
+        """Store a picked color, kept within the limits, as the offset from base."""
+        self._take_exact(base, self.limited(picked))
+
+    def _take_exact(self, base, color):
+        self.offset = tuple(self._between(k, base, v) for k, v in zip("LCh", color))
 
     def take_channel(self, base, kind, value):
         """Store one picked channel; the other two offsets stay exact, even where the
@@ -202,20 +211,34 @@ class Link:
             return [(hi, lo)]
         return [(a, b) for a, b in ((first, lo), (hi, last)) if b > a]
 
+    def outside_range(self, lch):
+        """Which of L and C pass the shared min or max: (channel, value, limit, end) each,
+        end 0 for the min and 1 for the max. Not by less than two readings of one color
+        differ, nor for a chroma below the min that sRGB cannot raise."""
+        L, C, h = lch
+        out = []
+        for i, kind in enumerate("LC"):
+            lo, hi = self.limits[kind]
+            limit = min(hi, max(lo, lch[i]))
+            kept = (limit, C, h) if kind == "L" else (L, limit, h)
+            if limit != lch[i] and not near(_fitted(*kept), _fitted(L, C, h)):
+                out.append((kind, lch[i], limit, 0 if lch[i] < limit else 1))
+        return out
+
     def start(self, base, relative, base_slot):
-        """Link two colors as they are: the offset is their difference, no limits. A
-        channel stays scaled, and the hue aimed, if that can lead from one color to the
-        other."""
+        """Link two colors as they are: the offset is their difference, even where the
+        shared limits then hold the relative color back. No hue limits. A channel stays
+        scaled, and the hue aimed, if that can lead from one color to the other."""
         self.on = True
         self.base_slot = self.start_slot = base_slot
-        self.limits = dict(NO_LIMITS)
-        self.take(base, relative)
-        reached = self.asked(base)
+        self.clear_limits("h")
+        self._take_exact(base, relative)
+        reached = self._applied(base)
         self.scaled = frozenset(k for k in self.scaled
                                 if abs(reached["LCh".index(k)] - relative["LCh".index(k)]) < NO_BASE)
         if abs(wrap(reached[2] - relative[2])) >= NO_BASE:
             self.aimed = False
-        self.take(base, relative)
+        self._take_exact(base, relative)
 
     def dumps(self):
         return json.dumps({"on": self.on, "base": self.base_slot, "start": self.start_slot,
