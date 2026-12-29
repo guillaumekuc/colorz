@@ -3,7 +3,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pykrita", "oklch_picker"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pykrita", "colorz"))
 import oklab  # noqa: E402
 
 
