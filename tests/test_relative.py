@@ -87,6 +87,55 @@ class LinkTest(unittest.TestCase):
         link.set_limit("h", 1, 20.0)
         self.assertEqual(link.limits["h"], (340.0, 20.0))
 
+    def test_scaled_chroma_follows_the_base(self):
+        link = Link()
+        link.offset, link.scaled = (0.0, 0.5, 0.0), frozenset("C")
+        self.assertAlmostEqual(link.result((0.6, 0.10, 60.0))[1], 0.05)
+        self.assertAlmostEqual(link.result((0.6, 0.04, 60.0))[1], 0.02)
+        self.assertEqual(link.result((0.6, 0.0, 60.0))[1], 0.0)
+
+    def test_changing_mode_keeps_the_color(self):
+        link = Link()
+        link.offset = (-0.3, -0.04, 15.0)
+        before = link.result(LIT)
+        for kind, on, value in (("C", True, 0.6), ("L", True, 0.6), ("C", False, -0.04), ("L", False, -0.3)):
+            link.set_scaled(LIT, kind, on)
+            self.assertAlmostEqual(link.offset["LCh".index(kind)], value)
+            for a, b in zip(link.result(LIT), before):
+                self.assertAlmostEqual(a, b)
+        link.set_scaled(LIT, "h", True)         # a hue has nothing to scale
+        self.assertEqual(link.scaled, frozenset())
+
+    def test_scaled_picks(self):
+        link = Link()
+        link.scaled = frozenset("LC")
+        link.take(LIT, (0.375, 0.05, 70.0))
+        for a, b in zip(link.offset, (0.5, 0.5, 10.0)):
+            self.assertAlmostEqual(a, b)
+        link.take_channel(LIT, "C", 0.02)
+        self.assertAlmostEqual(link.offset[1], 0.2)
+        link.take_channel((0.5, 0.0, 0.0), "C", 0.1)    # grey base: the factor stays
+        self.assertAlmostEqual(link.offset[1], 0.2)
+        link.take_channel((0.5, 0.005, 0.0), "C", 0.3)
+        self.assertEqual(link.offset[1], relative.MAX_FACTOR)
+
+    def test_scaling_from_nothing_starts_at_one(self):
+        link = Link()
+        link.offset = (0.0, 0.1, 0.0)
+        link.set_scaled((0.5, 0.0, 0.0), "C", True)
+        self.assertEqual(link.offset[1], 1.0)
+
+    def test_start_never_moves_the_colors(self):
+        dark = (0.5, 0.05, 90.0)
+        link = Link()
+        link.scaled = frozenset("LC")
+        link.start(LIT, dark, "fg")
+        self.assertEqual(link.scaled, frozenset("LC"))
+        link.start((0.5, 0.0, 90.0), dark, "fg")        # no factor leads from grey to dark
+        self.assertEqual(link.scaled, frozenset("L"))
+        for a, b in zip(link.asked((0.5, 0.0, 90.0)), dark):
+            self.assertAlmostEqual(a, b)
+
     def test_end_beside(self):
         link = Link()
         self.assertEqual(link.end_beside("L", 0.2, 0.5), 0)
@@ -126,7 +175,9 @@ class LinkTest(unittest.TestCase):
         link.start(LIT, (0.5, 0.05, 250.0), "bg")
         link.base_slot = "fg"                   # swapped since
         link.limits["L"] = (0.1, 0.9)
+        link.set_scaled(LIT, "C", True)
         back = Link.loads(link.dumps())
+        self.assertEqual(back.scaled, frozenset("C"))
         self.assertEqual((back.on, back.base_slot, back.start_slot, back.offset, back.limits),
                          (True, "fg", "bg", link.offset, link.limits))
         for bad in ("", "{}", "[]", "null", '{"offset": [1], "limits": {}, "base": "fg", "on": true}'):
@@ -186,6 +237,12 @@ class PairTest(unittest.TestCase):
             self.assertEqual(self.pair.read(BLACK, WHITE, self.link), {"default"})
             self.assertEqual(self.pair.base_slot, "fg")
             self.assertEqual(self.link.offset, (1.0, 0.0, 0.0))
+
+    def test_default_colors_while_scaled(self):
+        self.link.scaled = frozenset("LC")
+        self.pair.read(BLACK, WHITE, self.link)
+        self.assertEqual((self.link.scaled, self.link.offset), (frozenset("C"), (1.0, 1.0, 0.0)))
+        self.assertAlmostEqual(self.link.result(self.pair.base)[0], 1.0)
 
     def test_swap_of_the_default_colors(self):
         self.pair.read(BLACK, WHITE, self.link)
