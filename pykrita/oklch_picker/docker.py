@@ -16,9 +16,9 @@
 - Link (the mark in the swatch's corner): the active color becomes an offset from the
   other one and follows it; X swaps the roles too. See relative.py.
   While the relative color is edited, the sliders also mark the base (arrows, not
-  movable) and the fields hold the offset. Right-click a slider to set a min or max
-  the relative color never passes, whatever the offset asks; what it rules out is
-  darkened.
+  movable) and the fields hold the offset. Shift-drag or right-click a slider to set a
+  min or max the relative color never passes, whatever the offset asks; what it rules
+  out is darkened. Drag a limit's line to move it.
 Picks go to the active one of Krita's two colors; a color set elsewhere is
 read back about 4 times a second. Colors are sRGB (Krita converts them to the
 image's color space).
@@ -281,6 +281,7 @@ class LchSlider(QWidget):
     moved = pyqtSignal(float)
     limited = pyqtSignal()       # its min or max was changed here
     RANGES = {"L": (0.0, 1.0), "C": (0.0, oklab.C_MAX), "h": (0.0, 360.0)}
+    GRAB = 4                     # how close to a limit's line a press takes it, in pixels
 
     def __init__(self, picker, kind):
         super().__init__()
@@ -288,8 +289,11 @@ class LchSlider(QWidget):
         self.kind = kind
         self.lo, self.hi = self.RANGES[kind]
         self.setFixedHeight(18)
+        self.dragged = None      # the limit being dragged: (end, limits at the press)
+        self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("Linked color: right-click to set a minimum or maximum.")
+        self.setToolTip("Linked color: Shift-drag left of the color sets a minimum, right of it a maximum.\n"
+                        "Drag a limit's line to move it, to the slider's end to remove it. Right-click: menu.")
 
     def _x(self, v):
         return (v - self.lo) / (self.hi - self.lo) * (self.width() - 1)
@@ -367,6 +371,30 @@ class LchSlider(QWidget):
             link.set_limit(self.kind, 0 if chosen is low else 1, value)
         self.limited.emit()
 
+    def _limit_at(self, x):
+        """The limit whose line is under x: 0 (min), 1 (max) or None."""
+        if not self.picker.reference():
+            return None
+        first, last = relative.NO_LIMITS[self.kind]
+        lines = [(abs(x - self._x(v)), end) for end, v in enumerate(shared_link().limits[self.kind])
+                 if first < v < last]
+        if len(lines) == 2 and lines[0][0] == lines[1][0]:      # both in one place
+            lo = self._x(shared_link().limits[self.kind][0])
+            lines = [lines[0] if x < lo else lines[1]]
+        gap, end = min(lines, default=(self.GRAB + 1, None))
+        return end if gap <= self.GRAB else None
+
+    def _drag_limit(self, x):
+        end, start = self.dragged
+        t = min(1.0, max(0.0, x / max(1, self.width() - 1)))
+        link = shared_link()
+        link.limits[self.kind] = start      # a limit pushed on the way comes back
+        link.set_limit(self.kind, end, self.lo + t * (self.hi - self.lo))
+        self.limited.emit()
+
+    def _hover(self, x):
+        self.setCursor(Qt.PointingHandCursor if self._limit_at(x) is None else Qt.SizeHorCursor)
+
     def _pick(self, pos):
         t = pos.x() / max(1, self.width() - 1)
         if self.kind == "h" and not 0.0 <= t <= 1.0:
@@ -375,12 +403,34 @@ class LchSlider(QWidget):
         self.moved.emit(self.lo + t * (self.hi - self.lo))
 
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
+        if e.button() != Qt.LeftButton:
+            return
+        x = e.pos().x()
+        end = self._limit_at(x)
+        limits = shared_link().limits[self.kind]
+        if end is not None:
+            self.dragged = (end, limits)    # it moves with the first move, not on the press
+        elif e.modifiers() & Qt.ShiftModifier and self.picker.reference():
+            value = self.lo + x / max(1, self.width() - 1) * (self.hi - self.lo)
+            color = self.picker.lch["LCh".index(self.kind)]
+            self.dragged = (shared_link().end_beside(self.kind, value, color), limits)
+            self._drag_limit(x)
+            self.setCursor(Qt.SizeHorCursor)
+        else:
             self._pick(e.pos())
 
     def mouseMoveEvent(self, e):
-        if e.buttons() & Qt.LeftButton:
+        if not e.buttons() & Qt.LeftButton:
+            self._hover(e.pos().x())
+        elif self.dragged:
+            self._drag_limit(e.pos().x())
+        else:
             self._pick(e.pos())
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.dragged = None
+            self._hover(e.pos().x())
 
 
 class ValueField(QDoubleSpinBox):
