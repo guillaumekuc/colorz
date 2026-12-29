@@ -9,7 +9,8 @@
   outer edges (the sRGB gamut edge at that L). Every in-gamut color of the hue
   is in the triangle, chroma is stretched per row to fill it.
 - Sliders, one row each: L and C drawn at the other two current values; h is
-  fixed (each hue at its cusp) so the hue stays readable at low chroma.
+  fixed (each hue at its cusp) so the hue stays readable at low chroma. Dragging
+  past an end of h goes on from the other end.
 - Swatch: foreground and background; click one to edit it here (it comes to the
   front, outlined). Nothing is swapped: Krita still paints with the foreground.
 - Link (the mark in the swatch's corner): the background becomes an offset from the
@@ -324,7 +325,10 @@ class LchSlider(QWidget):
         _marker_line(p, QPointF(x, 0), QPointF(x, self.height()))
 
     def _pick(self, pos):
-        t = min(1.0, max(0.0, pos.x() / max(1, self.width() - 1)))
+        t = pos.x() / max(1, self.width() - 1)
+        if self.kind == "h" and not 0.0 <= t <= 1.0:
+            t %= 1.0                    # dragged past an end: go on from the other one
+        t = min(1.0, max(0.0, t))
         self.moved.emit(self.lo + t * (self.hi - self.lo))
 
     def mousePressEvent(self, e):
