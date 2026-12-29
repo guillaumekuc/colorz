@@ -66,14 +66,28 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(relative.limit_hue(300, 340, 20), 340)
         self.assertEqual(relative.limit_hue(200, 0, 360), 200)
 
+    def test_start_from_either_slot(self):
+        dark = (0.5, 0.05, 90.0)
+        for slot in ("fg", "bg"):
+            link = Link()
+            link.start(LIT, dark, slot)
+            self.assertEqual((link.on, link.base_slot, link.start_slot), (True, slot, slot))
+            for a, b in zip(link.result(LIT), dark):
+                self.assertAlmostEqual(a, b)
+
+    def test_load_link_saved_without_start(self):
+        link = Link.loads('{"on": true, "base": "bg", "offset": [0, 0, 0], '
+                          '"limits": {"L": [0, 1], "C": [0, 0.4], "h": [0, 360]}}')
+        self.assertEqual((link.on, link.base_slot, link.start_slot), (True, "bg", "fg"))
+
     def test_save_and_load(self):
         link = Link()
-        link.start(LIT, (0.5, 0.05, 250.0))
-        link.base_slot = "bg"
+        link.start(LIT, (0.5, 0.05, 250.0), "bg")
+        link.base_slot = "fg"                   # swapped since
         link.limits["L"] = (0.1, 0.9)
         back = Link.loads(link.dumps())
-        self.assertEqual((back.on, back.base_slot, back.offset, back.limits),
-                         (True, "bg", link.offset, link.limits))
+        self.assertEqual((back.on, back.base_slot, back.start_slot, back.offset, back.limits),
+                         (True, "fg", "bg", link.offset, link.limits))
         for bad in ("", "{}", "[]", "null", '{"offset": [1], "limits": {}, "base": "fg", "on": true}'):
             self.assertFalse(Link.loads(bad).on)
 
