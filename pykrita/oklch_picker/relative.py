@@ -46,6 +46,7 @@ class Link:
     def __init__(self):
         self.on = False
         self.base_slot = "fg"               # where the base was last, for the next session
+        self.start_slot = "fg"              # where it was when linked, for other windows
         self.offset = (0.0, 0.0, 0.0)       # as typed or picked, never read back
         self.limits = dict(NO_LIMITS)       # min/max of the result, per channel
 
@@ -82,15 +83,15 @@ class Link:
         i = "LCh".index(kind)
         self.offset = self.offset[:i] + (delta,) + self.offset[i + 1:]
 
-    def start(self, base, relative):
+    def start(self, base, relative, base_slot):
         """Link two colors as they are: the offset is their difference, no limits."""
         self.on = True
-        self.base_slot = "fg"
+        self.base_slot = self.start_slot = base_slot
         self.limits = dict(NO_LIMITS)
         self.take(base, relative)
 
     def dumps(self):
-        return json.dumps({"on": self.on, "base": self.base_slot,
+        return json.dumps({"on": self.on, "base": self.base_slot, "start": self.start_slot,
                            "offset": self.offset, "limits": self.limits})
 
     @classmethod
@@ -101,10 +102,11 @@ class Link:
             d = json.loads(text)
             offset = tuple(float(v) for v in d["offset"])
             limits = {k: (float(d["limits"][k][0]), float(d["limits"][k][1])) for k in "LCh"}
-            if len(offset) != 3 or d["base"] not in ("fg", "bg"):
+            start = d.get("start", "fg")    # not in links saved by older versions
+            if len(offset) != 3 or d["base"] not in ("fg", "bg") or start not in ("fg", "bg"):
                 return link
             link.offset, link.limits = offset, limits
-            link.base_slot, link.on = d["base"], bool(d["on"])
+            link.base_slot, link.start_slot, link.on = d["base"], start, bool(d["on"])
         except (ValueError, KeyError, TypeError, IndexError):
             pass
         return link

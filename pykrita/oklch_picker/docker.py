@@ -13,8 +13,8 @@
   past an end of h goes on from the other end.
 - Swatch: foreground and background; click one to edit it here (it comes to the
   front, outlined). Nothing is swapped: Krita still paints with the foreground.
-- Link (the mark in the swatch's corner): the background becomes an offset from the
-  foreground and follows it; X swaps the roles too. See relative.py.
+- Link (the mark in the swatch's corner): the active color becomes an offset from the
+  other one and follows it; X swaps the roles too. See relative.py.
   While the relative color is edited, the sliders also mark the base (arrows, not
   movable) and the fields hold the offset.
 Picks go to the active one of Krita's two colors; a color set elsewhere is
@@ -388,7 +388,7 @@ class FgBgSwatch(QWidget):
         self.picker = picker
         self.setFixedSize(46, 46)
         self.setToolTip("Click foreground or background to edit it here. Painting still uses the foreground.\n"
-                        "Corner mark: link the background to the foreground by an offset.\n"
+                        "Corner mark: link the active color to the other one by an offset.\n"
                         "Double-click the linked color (small mark) to edit its offset.")
 
     def _rects(self):
@@ -698,7 +698,7 @@ class OklchDocker(DockWidget):
         fg, bg = self._read(view)
         pair = _pairs.get(window)
         if pair is None:
-            slot = "fg" if _pairs else link.base_slot
+            slot = link.start_slot if _pairs else link.base_slot
             pair = _pairs[window] = relative.Pair(slot, fg, bg, hue_if_grey=self.lch[2])
         elif pair.read(fg, bg, link):
             self._changed(pair)
@@ -775,9 +775,9 @@ class OklchDocker(DockWidget):
         if link.on:
             link.on = False
         else:
-            held = oklab.srgb_to_oklch(*self.other_rgb, hue_if_grey=self.lch[2])
-            fg, bg = (self.lch, held) if self.active == "fg" else (held, self.lch)
-            link.start(fg, bg)
+            # The active color becomes the relative one, the other its base.
+            base = oklab.srgb_to_oklch(*self.other_rgb, hue_if_grey=self.lch[2])
+            link.start(base, self.lch, relative.other(self.active))
             self._poll_krita(force=True)
         self.sent_rgb = None
         self._refresh_rows()
