@@ -48,6 +48,18 @@ class LinkTest(unittest.TestCase):
         link.take(LIT, (0.05, 0.02, 60.0))      # a pick below the limit is stored at it
         self.assertAlmostEqual(LIT[0] + link.offset[0], 0.12)
 
+    def test_one_channel_leaves_the_others_exact(self):
+        link = Link()
+        link.offset = (0.5, 0.3, 10.0)          # L and C both end up clipped
+        link.take_channel(LIT, "h", 40.0)
+        self.assertEqual(link.offset, (0.5, 0.3, -20.0))
+        link.take_channel((0.5, 0.05, 350.0), "h", 10.0)
+        self.assertAlmostEqual(link.offset[2], 20.0)
+        link.limits["L"] = (0.0, 0.9)
+        link.take_channel(LIT, "L", 1.0)
+        self.assertAlmostEqual(LIT[0] + link.offset[0], 0.9)
+        self.assertEqual(link.offset[1], 0.3)
+
     def test_hue_limits_across_zero(self):
         self.assertEqual(relative.limit_hue(5, 340, 20), 5)
         self.assertEqual(relative.limit_hue(40, 340, 20), 20)

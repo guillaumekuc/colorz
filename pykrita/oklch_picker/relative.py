@@ -68,6 +68,20 @@ class Link:
         L, C, h = self.limited(picked)
         self.offset = (L - base[0], C - base[1], wrap(h - base[2]))
 
+    def take_channel(self, base, kind, value):
+        """Store one picked channel; the other two offsets stay exact, even where the
+        limits or the gamut hide part of them."""
+        picked = list(self.asked(base))
+        i = "LCh".index(kind)
+        picked[i] = value
+        delta = self.limited(picked)[i] - base[i]
+        self.set_channel(kind, wrap(delta) if kind == "h" else delta)
+
+    def set_channel(self, kind, delta):
+        """Set one channel of the offset, as typed."""
+        i = "LCh".index(kind)
+        self.offset = self.offset[:i] + (delta,) + self.offset[i + 1:]
+
     def start(self, base, relative):
         """Link two colors as they are: the offset is their difference, no limits."""
         self.on = True
