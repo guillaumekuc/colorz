@@ -8,10 +8,30 @@ A Krita docker that picks colors in OKLCH, which Krita's own selectors do not of
 - **Triangle:** points right, as Photoshop's wheel: the hue's most chromatic color at the right tip, white top-left, black bottom-left. Lightness is linear across it; chroma runs from the grey edge to the gamut edge, stretched per row so every in-gamut color of the hue fits. So the triangle is not to scale in chroma: equal distances are equal fractions of the gamut, not equal C. Hold Shift while dragging to keep the lightness: only chroma changes. Hold Ctrl to keep the chroma: only lightness changes, as far as sRGB holds that chroma.
 - **Sliders:** L, C, h, one row each, with the value on the right (type to set it). L and C are drawn at the current other values (C ends at the gamut maximum); h is fixed, so the hue stays readable at low chroma. Drag h past an end and it goes on from the other one.
 - **Swatch:** foreground and background. Click one to edit it with the picker: it comes to the front, outlined. Nothing is swapped: Krita still paints with the foreground.
-- **Link** (rings in the swatch's corner, off by default): the active color (outlined) becomes an offset from the other one, its base (ΔL, ΔC, Δh), e.g. a shadow color that follows the lit one: click the shadow, then the rings. Change the base and the relative color follows; change the relative color and its offset is stored. `X` swaps the roles with the colors, `D` gives a black base and a white relative color. Double-click the relative color (small rings) to type the offset and a min/max for the result. Click the label of L or C to scale the base (×C) instead of adding to it (ΔC): at ×0.80 a vivid color loses more chroma than a dull one, and a grey stays grey. Click the label of h to shift toward a target hue (»h, in that hue) instead of by a fixed angle (Δh). Set the target by dragging the ring on the h slider, by a right-click there, or as a number in the double-click popup; it starts at the color's current hue. The target forces the direction: at 30 toward an orange, a green goes to yellow and a magenta to red, each by its shorter way, and none passes the target. A negative number shifts away from the target instead, up to the hue opposite it. While you edit the relative color, each slider also marks the base (two small arrows, for reference; only the full line moves) and the fields hold the offset (ΔL, ΔC, Δh), the factor (×L, ×C) or the shift toward the target hue (»h). Shift-drag a slider to set a minimum (left of the color) or a maximum (right of it), or right-click it: the relative color never passes it, whatever the offset asks (e.g. a lightness floor for bounced light), and the ruled-out part is darkened. Drag a limit's line to move it, to the slider's end to remove it. One offset for all documents, kept between sessions.
+- **Link:** one color defined from the other, e.g. a shadow that follows the lit color. See below.
 - **Sync:** picks set the active one of Krita's foreground and background colors. A color set elsewhere (other selectors, color sampler) is read back about 4 times a second; greys keep the last hue. Moving L or h keeps the chroma you asked for when the gamut allows it again.
 
 Colors are sRGB: Krita converts them to the image's color space. Pure Python, no numpy (Krita ships none).
+
+## Link: a color that follows the other
+
+![](docs/link.png)
+
+Click the rings in the swatch's corner (off by default). The active color (outlined) becomes the relative color, an offset from the other one, its base. For a shadow that follows the lit color: click the shadow, then the rings.
+
+- **Follow:** change the base and the relative color follows; change the relative color and its offset is stored. `X` swaps the roles with the colors, `D` gives a black base and a white relative color. One offset for all documents, kept between sessions.
+- **Sliders and fields:** while you edit the relative color (small rings), two small arrows mark the base on each slider, for reference; only the full line moves. The fields hold the offset. Double-click the relative color to type the offset and a min/max.
+
+Click a label to change how its channel follows the base:
+
+| Label | The channel is | |
+|---|---|---|
+| ΔL, ΔC, Δh | base + offset | the default |
+| ×L, ×C | base × factor | at ×0.80 a vivid color loses more chroma than a dull one, and a grey stays grey |
+| »h | shifted toward a target hue | the label takes that hue's color |
+
+- **Target hue:** drag the ring on the h slider, right-click the slider, or type it in the double-click popup. It starts at the color's current hue. The target forces the direction: at 30 toward an orange, a green goes to yellow and a magenta to red, each by its shorter way, and none passes the target. A negative number shifts away from the target instead, up to the hue opposite it.
+- **Min and max:** Shift-drag a slider to set a minimum (left of the color) or a maximum (right of it), or right-click it. The relative color never passes it, whatever the offset asks (e.g. a lightness floor for bounced light), and the ruled-out part is darkened. Drag a limit's line to move it, to the slider's end to remove it. Turning the link on clears them.
 
 ## Install (Windows)
 Close Krita (it rewrites its settings on exit), then:
