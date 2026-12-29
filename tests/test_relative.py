@@ -150,9 +150,40 @@ class LinkTest(unittest.TestCase):
         link = Link()
         link.aimed, link.target = True, 60.0
         green = (0.6, 0.05, 142.0)
-        for value, amount in ((122.0, 20.0), (160.0, 0.0), (30.0, 82.0), (60.0, 82.0)):
+        for value, amount in ((122.0, 20.0), (160.0, -18.0), (30.0, 82.0), (60.0, 82.0),
+                              (239.0, -97.0), (250.0, -98.0), (331.0, 82.0)):
             link.take_channel(green, "h", value)
             self.assertAlmostEqual(link.offset[2], amount)
+
+    def test_negative_aim_turns_each_hue_away_from_the_target(self):
+        link = Link()
+        link.offset, link.aimed, link.target = (0.0, 0.0, -30.0), True, 60.0
+        for base, hue in ((142.0, 172.0), (330.0, 300.0), (50.0, 20.0), (220.0, 240.0), (250.0, 240.0)):
+            self.assertAlmostEqual(link.result((0.6, 0.05, base))[2], hue)      # 240: opposite
+        self.assertEqual(link.offset, (0.0, 0.0, -30.0))
+        green = (0.6, 0.05, 142.0)
+        link.set_target(green, 240.0)           # the other side: still away
+        self.assertAlmostEqual(link.result(green)[2], 112.0)
+        self.assertEqual(link.offset[2], -30.0)
+
+    def test_negative_aim_keeps_its_amount_at_the_opposite_hue(self):
+        link = Link()
+        link.offset, link.aimed, link.target = (0.0, 0.0, -30.0), True, 60.0
+        near_opposite = (0.6, 0.05, 230.0)
+        link.take(near_opposite, (0.5, 0.04, link.result(near_opposite)[2]))
+        self.assertEqual(link.offset[2], -30.0)
+
+    def test_aim_off_and_on_moves_nothing(self):
+        for base in (142.0, 330.0):
+            for amount in (30.0, -30.0):
+                link = Link()
+                link.offset, link.aimed, link.target = (0.0, 0.0, amount), True, 60.0
+                color = (0.6, 0.05, base)
+                before = link.result(color)[2]
+                for on in (False, True):
+                    link.set_aimed(color, on)
+                    self.assertAlmostEqual(link.result(color)[2], before)
+                self.assertAlmostEqual(link.offset[2], amount)
 
     def test_aim_keeps_its_amount_at_the_target(self):
         link = Link()
@@ -186,7 +217,7 @@ class LinkTest(unittest.TestCase):
 
     def test_start_drops_an_aim_that_cannot_lead_there(self):
         green = (0.6, 0.05, 142.0)
-        for hue, aimed, offset in ((120.0, True, 22.0), (170.0, False, 28.0)):
+        for hue, aimed, offset in ((120.0, True, 22.0), (170.0, True, -28.0), (40.0, False, -102.0)):
             link = Link()
             link.aimed, link.target = True, 60.0
             link.start(green, (0.5, 0.05, hue), "fg")

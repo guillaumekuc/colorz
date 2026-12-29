@@ -1,6 +1,6 @@
 """Relative color: one of Krita's two colors defined from the other, per OKLCH channel:
 an offset (base + delta), or for L and C a scale (base x factor), or for h a shift
-toward a target hue, whichever way around that is from the base.
+toward a target hue (away from it if negative), whichever way around that is from the base.
 
 No Krita or Qt here, so it is tested like oklab.py. Colors are (L, C, h) with L in
 0..1 and h in degrees; "rgb" is sRGB 0..1; a slot is "fg" or "bg".
@@ -72,12 +72,14 @@ class Link:
 
     def _turn(self, h):
         """Degrees the hue h turns by. When aimed, toward the target by the shorter way
-        and never past it, so a hue near the target turns less."""
+        and never past it, so a hue near the target turns less. A negative amount turns
+        away from the target, never past the hue opposite it."""
         amount = self.offset[2]
         if not self.aimed:
             return amount
         way = wrap(self.target - h)
-        return math.copysign(min(amount, abs(way)), way)
+        amount = max(abs(way) - 180.0, min(abs(way), amount))
+        return amount * math.copysign(1.0, way)
 
     def _between(self, kind, base, value):
         """The offset or factor that leads from one channel of the base to value. Nothing
@@ -91,14 +93,17 @@ class Link:
             return value - base[i]
         if not self.aimed:
             return wrap(value - base[i])
-        # The target forces the direction: a hue out of reach stands for the nearer end, the
-        # base or the target. At the target, an amount that already leads there stays.
+        # Within reach: from the target (last) back through the base to the hue opposite the
+        # target (first, negative). Any other hue stands for the nearer of these two ends. At
+        # an end, an amount that already leads there stays.
         way = wrap(self.target - base[i])
-        ahead = (value - base[i]) * math.copysign(1.0, way) % 360.0
-        if ahead > abs(way):
-            ahead = abs(way) if ahead - abs(way) <= 360.0 - ahead else 0.0
-        stays = abs(way) - ahead < SAME_HUE and self.offset[i] >= abs(way)
-        return self.offset[i] if stays else ahead
+        first, last = abs(way) - 180.0, abs(way)
+        amount = (value - base[i]) * math.copysign(1.0, way) % 360.0
+        if amount > last:
+            amount = max(first, amount - 360.0) if amount - last > 90.0 else last
+        stays = (last - amount < SAME_HUE and self.offset[i] >= last
+                 or amount - first < SAME_HUE and self.offset[i] <= first)
+        return self.offset[i] if stays else amount
 
     def set_scaled(self, base, kind, on):
         """Define L or C as a factor of the base, or as an offset again. The relative color
@@ -112,21 +117,28 @@ class Link:
         self.set_channel(kind, self._between(kind, base, value))
 
     def set_aimed(self, base, on):
-        """Shift the hue toward the target, or by an offset again. The amount stays. The
-        first target is the hue the color has now, so nothing moves until it is set."""
+        """Shift the hue toward the target, or by an offset again. The turn stays: one that
+        leads away from the target becomes a negative amount. The first target is the hue
+        the color has now, so nothing moves until it is set."""
         if on == self.aimed:
             return
         turn = self._turn(base[2])
         if on and self.target is None:
             self.target = (base[2] + turn) % 360.0
+            turn = abs(turn)
+        elif on:
+            turn *= math.copysign(1.0, wrap(self.target - base[2]))
         self.aimed = on
-        self.set_channel("h", abs(turn) if on else turn)
+        self.set_channel("h", turn)
 
     def set_target(self, base, hue):
         """Set the hue to shift toward, which forces the direction. The amount stays, so
-        a color stopped at the target goes on when the target moves away."""
+        a color stopped at the target goes on when the target moves away. An offset
+        becomes a shift toward the target, never away from it."""
         self.target = hue % 360.0
-        self.set_aimed(base, True)
+        if not self.aimed:
+            self.aimed = True
+            self.set_channel("h", abs(self.offset[2]))
 
     def reset_default(self):
         """The offset from black to white. Black has no lightness to scale: L is an offset."""
