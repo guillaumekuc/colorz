@@ -506,7 +506,8 @@ class LchSlider(QWidget):
 
 class ValueField(QDoubleSpinBox):
     """A channel's value, or while the relative color is edited, its signed offset
-    ("add"), its factor ("scale") or its shift toward the target hue ("aim")."""
+    ("add"), its factor ("scale") or its shift toward the target hue ("aim",
+    negative: away from it)."""
     REACH = {"L": 1.0, "C": oklab.C_MAX, "h": 180.0}
 
     def __init__(self, kind, decimals, scale):
@@ -528,12 +529,10 @@ class ValueField(QDoubleSpinBox):
         """Set the field without reporting it as typed."""
         self.mode = mode
         lo, hi = LchSlider.RANGES[self.kind]
-        if mode == "add":
+        if mode in ("add", "aim"):
             lo, hi = -self.REACH[self.kind], self.REACH[self.kind]
         elif mode == "scale":
             lo, hi = 0.0, relative.MAX_FACTOR
-        elif mode:
-            lo, hi = 0.0, self.REACH[self.kind]
         self.scale = 1 if mode == "scale" else self.unit_scale
         self.blockSignals(True)
         self.setDecimals(2 if mode == "scale" else self.unit_decimals)
@@ -648,7 +647,7 @@ class ChannelLabel(QLabel):
             "scale": "Scales the base. Click to add to the base instead."}
     HUE_TIPS = {"add": "Turns the hue the same way for every base. Click to shift toward a target hue.",
                 "aim": "Shifts toward the target hue (the ring on the slider, drag it), by the shorter way\n"
-                       "and never past it. Click for a plain offset."}
+                       "and never past it. Negative: away from it. Click for a plain offset."}
     clicked = pyqtSignal()
 
     def __init__(self, kind):
@@ -698,7 +697,7 @@ class OffsetEditor(QWidget):
             grid.addWidget(QLabel(sign + kind), i + 1, 0)
             lo, hi = relative.NO_LIMITS[kind]
             values = (link.offset[i],) + tuple(link.limits[kind])
-            ranges = ((0.0 if aim else -reach, reach), (lo * scale, hi * scale), (lo * scale, hi * scale))
+            ranges = ((-reach, reach), (lo * scale, hi * scale), (lo * scale, hi * scale))
             self.fields[kind] = []
             columns = [(v, span, decimals, scale) for v, span in zip(values, ranges)]
             if scaled:
