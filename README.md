@@ -8,6 +8,7 @@ A Krita docker that picks colors in OKLCH, which Krita's own selectors do not of
 - **Triangle:** points right, as Photoshop's wheel: the hue's most chromatic color at the right tip, white top-left, black bottom-left. Lightness is linear across it; chroma runs from the grey edge to the gamut edge, stretched per row so every in-gamut color of the hue fits. So the triangle is not to scale in chroma: equal distances are equal fractions of the gamut, not equal C.
 - **Sliders:** L, C, h, one row each, with the value on the right (type to set it). L and C are drawn at the current other values (C ends at the gamut maximum); h is fixed, so the hue stays readable at low chroma.
 - **Swatch:** foreground and background. Click one to edit it with the picker: it comes to the front, outlined. Nothing is swapped: Krita still paints with the foreground.
+- **Link** (rings in the swatch's corner, off by default): the background becomes an offset from the foreground (ΔL, ΔC, Δh), e.g. a shadow color that follows the lit one. Change the base and the relative color follows; change the relative color and its offset is stored. `X` swaps the roles with the colors, `D` gives a black base and a white relative color. Double-click the relative color (small rings) to type the offset and a min/max for the result. One offset for all documents, kept between sessions.
 - **Sync:** picks set the active one of Krita's foreground and background colors. A color set elsewhere (other selectors, color sampler) is read back about 4 times a second; greys keep the last hue. Moving L or h keeps the chroma you asked for when the gamut allows it again.
 
 Colors are sRGB: Krita converts them to the image's color space. Pure Python, no numpy (Krita ships none).
@@ -28,5 +29,6 @@ Start Krita, then **Settings → Dockers → OKLCH Color**. Remove with `-Uninst
 
 ## Develop
 - `pykrita/oklch_picker/oklab.py`: conversions, gamut test, max chroma (binary search). Tests: `python -m unittest discover -s tests`.
+- `pykrita/oklch_picker/relative.py`: the link's offset, limits and swap detection, no Krita import (tested too).
 - `pykrita/oklch_picker/docker.py`: the docker.
 - OKLab: Björn Ottosson, [A perceptual color space for image processing](https://bottosson.github.io/posts/oklab/), 2020-12-23.

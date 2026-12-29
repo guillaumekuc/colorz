@@ -12,6 +12,8 @@
   fixed (each hue at its cusp) so the hue stays readable at low chroma.
 - Swatch: foreground and background; click one to edit it here (it comes to the
   front, outlined). Nothing is swapped: Krita still paints with the foreground.
+- Link (the mark in the swatch's corner): the background becomes an offset from the
+  foreground and follows it; X swaps the roles too. See relative.py.
 Picks go to the active one of Krita's two colors; a color set elsewhere is
 read back about 4 times a second. Colors are sRGB (Krita converts them to the
 image's color space).
@@ -23,9 +25,9 @@ from PyQt5.QtCore import Qt, QTimer, QPointF, QRectF, QSize, pyqtSignal
 from PyQt5.QtGui import (QColor, QImage, QPainter, QPainterPath, QPen,
                          QConicalGradient, QPolygonF)
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QDoubleSpinBox,
-                             QLabel, QSizePolicy, QAbstractSpinBox)
+                             QLabel, QSizePolicy, QAbstractSpinBox, QGridLayout)
 
-from . import oklab
+from . import oklab, relative
 
 HUE_AT_LEFT = 29.2      # OKLCH hue of sRGB red: placed at 9 o'clock
 RING_STEP = 5           # degrees between ring color stops
@@ -33,6 +35,17 @@ TABLE_N = 128           # lightness samples of the gamut edge for one hue
 TRI_RES = 80            # rendered width of the triangle, scaled up smoothly
 SLIDER_RES = 48         # rendered samples of a slider gradient
 POLL_MS = 250
+SAVE_MS = 500           # wait after the last change of the link before saving it
+
+_link = None            # relative.Link, shared by the dockers of all windows
+_pairs = {}             # Krita window -> relative.Pair, while linked
+
+
+def shared_link():
+    global _link
+    if _link is None:
+        _link = relative.Link.loads(Krita.instance().readSetting("oklch_picker", "link", ""))
+    return _link
 
 _ring_stops = None
 
@@ -313,19 +326,35 @@ class FgBgSwatch(QWidget):
     color the picker edits: it comes to the front, outlined. Nothing is swapped, and
     Krita still paints with the foreground."""
     activate = pyqtSignal(str)   # "fg" or "bg"
+    toggle_link = pyqtSignal()
+    edit_offset = pyqtSignal()
     S = 30          # square size
 
     def __init__(self, picker):
         super().__init__()
         self.picker = picker
         self.setFixedSize(46, 46)
-        self.setToolTip("Click foreground or background to edit it here. Painting still uses the foreground.")
+        self.setToolTip("Click foreground or background to edit it here. Painting still uses the foreground.\n"
+                        "Corner mark: link the background to the foreground by an offset.\n"
+                        "Double-click the linked color (small mark) to edit its offset.")
 
     def _rects(self):
         s = self.S
         fg = QRectF(1, 1, s, s)
         bg = QRectF(self.width() - s - 1, self.height() - s - 1, s, s)
         return fg, bg
+
+    def _link_rect(self):
+        return QRectF(self.width() - 13, 0, 13, 13)     # free corner, top right
+
+    @staticmethod
+    def _draw_link(p, r, color, width):
+        """Two overlapping rings."""
+        d = r.width() * 0.6
+        p.setPen(QPen(color, width))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(r.left(), r.bottom() - d, d, d))
+        p.drawEllipse(QRectF(r.right() - d, r.top(), d, d))
 
     def paintEvent(self, _event):
         fg_r, bg_r = self._rects()
@@ -346,11 +375,27 @@ class FgBgSwatch(QWidget):
         p.setBrush(Qt.NoBrush)
         p.drawRect(rects[active].adjusted(1.5, 1.5, -1.5, -1.5))
 
+        p.setRenderHint(QPainter.Antialiasing)
+        linked = shared_link().on
+        pal = self.palette()
+        self._draw_link(p, self._link_rect().adjusted(2, 2, -2, -2),
+                        pal.highlight().color() if linked else pal.mid().color(), 1.5)
+        slot = picker.relative_slot()
+        if slot:                        # in the outer corner, visible even when behind
+            r = rects[slot]
+            mark = (QRectF(r.left() + 3, r.top() + 3, 8, 8) if slot == "fg"
+                    else QRectF(r.right() - 11, r.bottom() - 11, 8, 8))
+            self._draw_link(p, mark, QColor(0, 0, 0, 200), 3)
+            self._draw_link(p, mark, QColor(255, 255, 255, 230), 1.2)
+
     def mousePressEvent(self, e):
         if e.button() != Qt.LeftButton:
             return
         fg_r, bg_r = self._rects()
         pos = QPointF(e.pos())
+        if self._link_rect().contains(pos):
+            self.toggle_link.emit()
+            return
         front = self.picker.active
         if (fg_r if front == "fg" else bg_r).contains(pos):
             return                      # already active (the front square wins the overlap)
@@ -358,6 +403,63 @@ class FgBgSwatch(QWidget):
             self.activate.emit("fg")
         elif bg_r.contains(pos):
             self.activate.emit("bg")
+
+    def mouseDoubleClickEvent(self, e):
+        # The first click brought the square to the front.
+        slot = self.picker.relative_slot()
+        pos = QPointF(e.pos())
+        if (e.button() == Qt.LeftButton and slot and slot == self.picker.active
+                and self._rects()[0 if slot == "fg" else 1].contains(pos)):
+            self.edit_offset.emit()
+        else:
+            self.mousePressEvent(e)
+
+
+class OffsetEditor(QWidget):
+    """Popup: the offset of the relative color, and the min/max of the result."""
+    changed = pyqtSignal()
+    ROWS = (("L", 1, 100, 100.0), ("C", 3, 1, oklab.C_MAX), ("h", 1, 1, 180.0))
+
+    def __init__(self, parent, link):
+        super().__init__(parent, Qt.Popup)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.link = link
+        grid = QGridLayout(self)
+        grid.setContentsMargins(8, 8, 8, 8)
+        for col, text in enumerate(("Offset", "Min", "Max")):
+            grid.addWidget(QLabel(text), 0, col + 1, Qt.AlignRight)
+        self.fields = {}
+        for i, (kind, decimals, scale, reach) in enumerate(self.ROWS):
+            grid.addWidget(QLabel("\u0394" + kind), i + 1, 0)
+            lo, hi = relative.NO_LIMITS[kind]
+            values = (link.offset[i],) + tuple(link.limits[kind])
+            ranges = ((-reach, reach), (lo * scale, hi * scale), (lo * scale, hi * scale))
+            self.fields[kind] = []
+            for col, (value, span) in enumerate(zip(values, ranges)):
+                spin = QDoubleSpinBox()
+                spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+                spin.setDecimals(decimals)
+                spin.setRange(*span)
+                spin.setKeyboardTracking(False)
+                spin.setFixedWidth(56)
+                spin.setAlignment(Qt.AlignRight)
+                spin.setValue(value * scale)
+                spin.valueChanged.connect(
+                    lambda v, n=i, k=kind, c=col, sc=scale: self._edit(n, k, c, v / sc))
+                grid.addWidget(spin, i + 1, col + 1)
+                self.fields[kind].append(spin)
+
+    def _edit(self, index, kind, col, value):
+        # Only the field that was edited: the others stay exact, not rounded.
+        if col == 0:
+            offset = list(self.link.offset)
+            offset[index] = value
+            self.link.offset = tuple(offset)
+        else:
+            limits = list(self.link.limits[kind])
+            limits[col - 1] = value
+            self.link.limits[kind] = tuple(limits)
+        self.changed.emit()
 
 
 class OklchDocker(DockWidget):
@@ -383,6 +485,8 @@ class OklchDocker(DockWidget):
         bottom.setSpacing(10)
         self.swatch = FgBgSwatch(self)
         self.swatch.activate.connect(self._set_active)
+        self.swatch.toggle_link.connect(self._toggle_link)
+        self.swatch.edit_offset.connect(self._edit_offset)
         bottom.addWidget(self.swatch, 0, Qt.AlignVCenter)
         rows = QVBoxLayout()
         rows.setSpacing(4)
@@ -421,6 +525,9 @@ class OklchDocker(DockWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll_krita)
         self.timer.start(POLL_MS)
+        self.save_timer = QTimer(self)
+        self.save_timer.setSingleShot(True)
+        self.save_timer.timeout.connect(self._save_link)
         self.set_lch(*self.lch, send=False)
 
     # --- state ---------------------------------------------------------------
@@ -436,7 +543,7 @@ class OklchDocker(DockWidget):
         self.spins["C"][0].setToolTip("Max in sRGB at this L and h: %.3f" % oklab.max_chroma(L, h))
         self.wheel.update()
         self.swatch.update()
-        if send:
+        if send and not self._send_linked():
             self._send(oklab.oklch_to_srgb(*self.lch))
 
     def _from_wheel(self, L, C, h):
@@ -464,6 +571,10 @@ class OklchDocker(DockWidget):
             return
         old = oklab.oklch_to_srgb(*self.lch)
         self.active = which
+        pair = self._pair()
+        if pair:
+            self._show(pair)
+            return
         self.sent_rgb = None
         if not self._poll_krita(force=True):        # no canvas: swap what we hold
             new, self.other_rgb = self.other_rgb, old
@@ -482,17 +593,143 @@ class OklchDocker(DockWidget):
             view.setBackGroundColor(color)
         self.sent_rgb = rgb
 
+    @staticmethod
+    def _read(view):
+        canvas = view.canvas()
+        colors = (view.foregroundColor().colorForCanvas(canvas),
+                  view.backgroundColor().colorForCanvas(canvas))
+        return tuple((c.redF(), c.greenF(), c.blueF()) for c in colors)
+
+    # --- link ----------------------------------------------------------------
+    def relative_slot(self):
+        """The slot holding the relative color, None if not linked or no canvas."""
+        pair = _pairs.get(self._window()) if shared_link().on else None
+        return pair.relative_slot if pair else None
+
+    @staticmethod
+    def _window():
+        win = Krita.instance().activeWindow()
+        return win.qwindow() if win else None
+
+    def _pair(self):
+        """The active window's two colors, up to date with Krita. None if not linked
+        or no canvas."""
+        link = shared_link()
+        view = self._view() if link.on else None
+        if view is None or view.canvas() is None:
+            return None
+        window = self._window()
+        fg, bg = self._read(view)
+        pair = _pairs.get(window)
+        if pair is None:
+            slot = "fg" if _pairs else link.base_slot
+            pair = _pairs[window] = relative.Pair(slot, fg, bg, hue_if_grey=self.lch[2])
+        elif pair.read(fg, bg, link):
+            self._changed(pair)
+        self._push_relative(view, pair)
+        return pair
+
+    def _push(self, view, pair, slot, rgb):
+        """Set one of Krita's colors. What Krita returns is what the next reading is
+        compared with: it can differ from rgb (rounding, the image's color space)."""
+        color = ManagedColor.fromQColor(QColor.fromRgbF(*rgb), view.canvas())
+        if slot == "fg":
+            view.setForeGroundColor(color)
+        else:
+            view.setBackGroundColor(color)
+        pair.seen[slot] = self._read(view)[0 if slot == "fg" else 1]
+
+    def _push_relative(self, view, pair, edited=False):
+        """Send the relative color if it moved. After an edit made here, always: a step
+        too small to tell two readings apart still counts."""
+        rgb = oklab.oklch_to_srgb(*shared_link().result(pair.base))
+        key = (pair.relative_slot, rgb)
+        if not edited and pair.pushed == key:
+            return
+        pair.pushed = key
+        if edited or not relative.near(rgb, pair.seen[pair.relative_slot]):
+            self._push(view, pair, pair.relative_slot, rgb)
+
+    def _send_linked(self):
+        """Send a pick made here while linked. False if not linked or no canvas."""
+        pair = self._pair()
+        if pair is None:
+            return False
+        link, view = shared_link(), self._view()
+        if self.active == pair.base_slot:
+            pair.base = self.lch
+            self._push(view, pair, pair.base_slot, oklab.oklch_to_srgb(*self.lch))
+        else:
+            link.take(pair.base, (self.lch[0], self.want_c, self.lch[2]))
+        self._push_relative(view, pair, edited=True)
+        self._changed(pair)
+        self._show(pair, picking=True)
+        return True
+
+    def _show(self, pair, picking=False):
+        """Show the pair in the picker. While picking, keep the chroma asked for."""
+        link = shared_link()
+        colors = {pair.base_slot: pair.base, pair.relative_slot: link.result(pair.base)}
+        lch = colors[self.active]
+        other_rgb = oklab.oklch_to_srgb(*colors[relative.other(self.active)])
+        if other_rgb != self.other_rgb:
+            self.other_rgb = other_rgb
+            self.swatch.update()
+        self.sent_rgb = None
+        if lch != self.lch:
+            if not picking:
+                self.want_c = lch[1] if self.active == pair.base_slot else link.asked(pair.base)[1]
+            self.set_lch(*lch, send=False)
+
+    def _changed(self, pair):
+        shared_link().base_slot = pair.base_slot
+        self.swatch.update()
+        self.save_timer.start(SAVE_MS)
+
+    def _save_link(self):
+        Krita.instance().writeSetting("oklch_picker", "link", shared_link().dumps())
+
+    def _toggle_link(self):
+        link = shared_link()
+        self._poll_krita(force=True)
+        _pairs.clear()
+        if link.on:
+            link.on = False
+        else:
+            held = oklab.srgb_to_oklch(*self.other_rgb, hue_if_grey=self.lch[2])
+            fg, bg = (self.lch, held) if self.active == "fg" else (held, self.lch)
+            link.start(fg, bg)
+            self._poll_krita(force=True)
+        self.sent_rgb = None
+        self.swatch.update()
+        self.save_timer.start(SAVE_MS)
+
+    def _edit_offset(self):
+        editor = OffsetEditor(self, shared_link())
+        editor.changed.connect(self._offset_edited)
+        editor.move(self.swatch.mapToGlobal(self.swatch.rect().bottomLeft()))
+        editor.show()
+
+    def _offset_edited(self):
+        pair = self._pair()
+        if pair:
+            self._push_relative(self._view(), pair, edited=True)
+            self._show(pair)
+        self.save_timer.start(SAVE_MS)
+
     def _poll_krita(self, force=False):
         """Read Krita's colors; the active one drives the picker. False if no canvas."""
+        if shared_link().on:            # also when hidden, or the relative color goes stale
+            pair = self._pair()
+            if pair:
+                self._show(pair)
+            return pair is not None
         if not force and not self.isVisible():
             return False
         view = self._view()
         if view is None or view.canvas() is None:
             return False
-        f = view.foregroundColor().colorForCanvas(view.canvas())
-        b = view.backgroundColor().colorForCanvas(view.canvas())
-        fg = (f.redF(), f.greenF(), f.blueF())
-        bg = (b.redF(), b.greenF(), b.blueF())
+        fg, bg = self._read(view)
         rgb, other = (fg, bg) if self.active == "fg" else (bg, fg)
         if other != self.other_rgb:
             self.other_rgb = other

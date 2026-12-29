@@ -1,0 +1,135 @@
+"""Run outside Krita: python -m unittest discover -s tests"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pykrita", "oklch_picker"))
+import oklab  # noqa: E402
+import relative  # noqa: E402
+from relative import BLACK, WHITE, Link, Pair  # noqa: E402
+
+LIT = (0.75, 0.10, 60.0)
+PICK = (0.2, 0.5, 0.8)
+
+
+def rgb8(lch):
+    """As Krita gives it back: rounded to 8 bits."""
+    return tuple(round(c * 255) / 255 for c in oklab.oklch_to_srgb(*lch))
+
+
+class LinkTest(unittest.TestCase):
+    def test_offset(self):
+        link = Link()
+        link.offset = (-0.22, -0.03, 30.0)
+        for a, b in zip(link.result(LIT), (0.53, 0.07, 90.0)):
+            self.assertAlmostEqual(a, b)
+
+    def test_hue_wraps(self):
+        link = Link()
+        link.take((0.5, 0.05, 350.0), (0.5, 0.05, 10.0))
+        self.assertAlmostEqual(link.offset[2], 20.0)
+        self.assertAlmostEqual(link.result((0.5, 0.05, 350.0))[2], 10.0)
+
+    def test_out_of_gamut_loses_chroma_only_and_comes_back(self):
+        link = Link()
+        link.offset = (0.2, 0.0, 0.0)
+        L, C, h = link.result((0.75, 0.15, 30.0))
+        self.assertAlmostEqual(L, 0.95)
+        self.assertLess(C, 0.15)
+        self.assertAlmostEqual(h, 30.0)
+        self.assertEqual(link.offset, (0.2, 0.0, 0.0))
+        self.assertAlmostEqual(link.result((0.45, 0.15, 30.0))[1], 0.15)
+
+    def test_limits(self):
+        link = Link()
+        link.offset = (-0.5, 0.0, 0.0)
+        link.limits["L"] = (0.12, 1.0)
+        self.assertAlmostEqual(link.result((0.4, 0.02, 60.0))[0], 0.12)
+        link.take(LIT, (0.05, 0.02, 60.0))      # a pick below the limit is stored at it
+        self.assertAlmostEqual(LIT[0] + link.offset[0], 0.12)
+
+    def test_hue_limits_across_zero(self):
+        self.assertEqual(relative.limit_hue(5, 340, 20), 5)
+        self.assertEqual(relative.limit_hue(40, 340, 20), 20)
+        self.assertEqual(relative.limit_hue(300, 340, 20), 340)
+        self.assertEqual(relative.limit_hue(200, 0, 360), 200)
+
+    def test_save_and_load(self):
+        link = Link()
+        link.start(LIT, (0.5, 0.05, 250.0))
+        link.base_slot = "bg"
+        link.limits["L"] = (0.1, 0.9)
+        back = Link.loads(link.dumps())
+        self.assertEqual((back.on, back.base_slot, back.offset, back.limits),
+                         (True, "bg", link.offset, link.limits))
+        for bad in ("", "{}", "[]", "null", '{"offset": [1], "limits": {}, "base": "fg", "on": true}'):
+            self.assertFalse(Link.loads(bad).on)
+
+
+class PairTest(unittest.TestCase):
+    def setUp(self):
+        self.link = Link()
+        self.link.on = True
+        self.link.offset = (-0.3, -0.02, 15.0)
+        self.fg = rgb8(LIT)
+        self.bg = rgb8(self.link.result(LIT))
+        self.pair = Pair("fg", self.fg, self.bg)
+        self.offset = self.link.offset
+
+    def test_nothing_changed(self):
+        self.assertIsNone(self.pair.read(self.fg, self.bg, self.link))
+
+    def test_swap_keeps_offset(self):
+        for i in range(20):
+            fg, bg = (self.bg, self.fg) if i % 2 == 0 else (self.fg, self.bg)
+            self.assertEqual(self.pair.read(fg, bg, self.link), {"swap"})
+            self.assertEqual(self.pair.base_slot, "bg" if i % 2 == 0 else "fg")
+        self.assertEqual(self.link.offset, self.offset)
+
+    def test_base_changed(self):
+        self.assertEqual(self.pair.read(PICK, self.bg, self.link), {"base"})
+        self.assertEqual(self.link.offset, self.offset)
+        self.assertAlmostEqual(self.pair.base[0], oklab.srgb_to_oklch(*PICK)[0])
+
+    def test_relative_changed(self):
+        base = self.pair.base
+        self.assertEqual(self.pair.read(self.fg, PICK, self.link), {"offset"})
+        self.assertEqual(self.pair.base, base)
+        for a, b in zip(rgb8(self.link.result(base)), PICK):
+            self.assertAlmostEqual(a, b, delta=1 / 255)
+
+    def test_sampling_the_relative_color_as_base_is_no_swap(self):
+        self.assertEqual(self.pair.read(self.bg, self.bg, self.link), {"base"})
+        self.assertEqual(self.pair.base_slot, "fg")
+
+    def test_pick_then_swap_between_two_readings(self):
+        self.assertEqual(self.pair.read(self.bg, PICK, self.link), {"swap", "base"})
+        self.assertEqual(self.pair.base_slot, "bg")
+        self.assertEqual(self.link.offset, self.offset)
+
+    def test_swap_then_pick_between_two_readings(self):
+        self.assertEqual(self.pair.read(PICK, self.fg, self.link), {"swap", "offset"})
+        self.assertEqual(self.pair.base_slot, "bg")
+
+    def test_default_colors(self):
+        for swapped in (False, True):
+            self.setUp()
+            if swapped:
+                self.pair.read(self.bg, self.fg, self.link)
+            self.assertEqual(self.pair.read(BLACK, WHITE, self.link), {"default"})
+            self.assertEqual(self.pair.base_slot, "fg")
+            self.assertEqual(self.link.offset, (1.0, 0.0, 0.0))
+
+    def test_swap_of_the_default_colors(self):
+        self.pair.read(BLACK, WHITE, self.link)
+        self.assertEqual(self.pair.read(WHITE, BLACK, self.link), {"swap"})
+        self.assertEqual(self.pair.read(BLACK, WHITE, self.link), {"swap"})
+
+    def test_grey_base_keeps_hue(self):
+        hue = self.pair.base[2]
+        self.pair.read((0.5, 0.5, 0.5), self.bg, self.link)
+        self.assertEqual(self.pair.base[2], hue)
+
+
+if __name__ == "__main__":
+    unittest.main()
