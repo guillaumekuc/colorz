@@ -19,7 +19,8 @@
   movable) and the fields hold the offset. Shift-drag or right-click a slider to set a
   min or max the relative color never passes, whatever the offset asks; what it rules
   out is darkened. Drag a limit's line to move it. Click the label of L or C to scale
-  the base instead of adding to it, the label of h to shift toward warm or cool hues.
+  the base instead of adding to it, the label of h to shift toward a target hue (the ring
+  on its slider, drag it) instead of by a fixed angle.
 Picks go to the active one of Krita's two colors; a color set elsewhere is
 read back about 4 times a second. Colors are sRGB (Krita converts them to the
 image's color space).
@@ -280,7 +281,7 @@ class HueTriangle(QWidget):
 class LchSlider(QWidget):
     """One of L, C, h. L and C are drawn at the other two current values; h is fixed."""
     moved = pyqtSignal(float)
-    limited = pyqtSignal()       # its min or max was changed here
+    limited = pyqtSignal()       # its min or max, or the target hue, was changed here
     RANGES = {"L": (0.0, 1.0), "C": (0.0, oklab.C_MAX), "h": (0.0, 360.0)}
     GRAB = 4                     # how close to a limit's line a press takes it, in pixels
 
@@ -291,10 +292,12 @@ class LchSlider(QWidget):
         self.lo, self.hi = self.RANGES[kind]
         self.setFixedHeight(18)
         self.dragged = None      # the limit being dragged: (end, limits at the press)
+        self.aiming = False      # the target hue is being dragged
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("Linked color: Shift-drag left of the color sets a minimum, right of it a maximum.\n"
-                        "Drag a limit's line to move it, to the slider's end to remove it. Right-click: menu.")
+                        "Drag a limit's line to move it, to the slider's end to remove it. Right-click: menu."
+                        + ("\nWith \u00bbh, drag the ring to set the hue to shift toward." if kind == "h" else ""))
 
     def _x(self, v):
         return (v - self.lo) / (self.hi - self.lo) * (self.width() - 1)
@@ -337,6 +340,14 @@ class LchSlider(QWidget):
             _marker_arrows(p, self._x(base["LCh".index(self.kind)]), self.height())
         x = self._x(value)
         _marker_line(p, QPointF(x, 0), QPointF(x, self.height()))
+        target = self._target()
+        if target is not None:
+            _marker_ring(p, QPointF(self._x(target), self.height() / 2), 4)
+
+    def _target(self):
+        """The hue the relative color shifts toward, on the h slider while it does."""
+        link = shared_link()
+        return link.target if self.kind == "h" and link.aimed and self.picker.reference() else None
 
     def _draw_limits(self, p):
         """Darken what the min and max rule out, with a line at each limit."""
@@ -358,6 +369,10 @@ class LchSlider(QWidget):
                 "h": "%.1f\u00b0" % value}[self.kind]
         link = shared_link()
         menu = QMenu(self)
+        aim = None
+        if self.kind == "h":
+            aim = menu.addAction("Shift toward this hue: %s" % text)
+            menu.addSeparator()
         low = menu.addAction("Set minimum %s here: %s" % (self.kind, text))
         high = menu.addAction("Set maximum %s here: %s" % (self.kind, text))
         menu.addSeparator()
@@ -366,7 +381,9 @@ class LchSlider(QWidget):
         chosen = menu.exec_(e.globalPos())
         if chosen is None:
             return
-        if chosen is clear:
+        if chosen is aim:
+            link.set_target(self.picker.reference(), value)
+        elif chosen is clear:
             link.clear_limits(self.kind)
         else:
             link.set_limit(self.kind, 0 if chosen is low else 1, value)
@@ -393,15 +410,29 @@ class LchSlider(QWidget):
         link.set_limit(self.kind, end, self.lo + t * (self.hi - self.lo))
         self.limited.emit()
 
-    def _hover(self, x):
-        self.setCursor(Qt.PointingHandCursor if self._limit_at(x) is None else Qt.SizeHorCursor)
+    def _on_target(self, x):
+        target = self._target()
+        return target is not None and abs(x - self._x(target)) <= self.GRAB + 1
 
-    def _pick(self, pos):
-        t = pos.x() / max(1, self.width() - 1)
+    def _drag_target(self, x):
+        base = self.picker.reference()
+        if base:
+            shared_link().set_target(base, self._value_at(x))
+            self.limited.emit()
+
+    def _hover(self, x):
+        held = self._on_target(x) or self._limit_at(x) is not None
+        self.setCursor(Qt.SizeHorCursor if held else Qt.PointingHandCursor)
+
+    def _value_at(self, x):
+        t = x / max(1, self.width() - 1)
         if self.kind == "h" and not 0.0 <= t <= 1.0:
             t %= 1.0                    # dragged past an end: go on from the other one
         t = min(1.0, max(0.0, t))
-        self.moved.emit(self.lo + t * (self.hi - self.lo))
+        return self.lo + t * (self.hi - self.lo)
+
+    def _pick(self, pos):
+        self.moved.emit(self._value_at(pos.x()))
 
     def mousePressEvent(self, e):
         if e.button() != Qt.LeftButton:
@@ -409,7 +440,9 @@ class LchSlider(QWidget):
         x = e.pos().x()
         end = self._limit_at(x)
         limits = shared_link().limits[self.kind]
-        if end is not None:
+        if self._on_target(x):
+            self.aiming = True              # like a limit, it moves with the first move
+        elif end is not None:
             self.dragged = (end, limits)    # it moves with the first move, not on the press
         elif e.modifiers() & Qt.ShiftModifier and self.picker.reference():
             value = self.lo + x / max(1, self.width() - 1) * (self.hi - self.lo)
@@ -423,6 +456,8 @@ class LchSlider(QWidget):
     def mouseMoveEvent(self, e):
         if not e.buttons() & Qt.LeftButton:
             self._hover(e.pos().x())
+        elif self.aiming:
+            self._drag_target(e.pos().x())
         elif self.dragged:
             self._drag_limit(e.pos().x())
         else:
@@ -430,13 +465,13 @@ class LchSlider(QWidget):
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.LeftButton:
-            self.dragged = None
+            self.dragged, self.aiming = None, False
             self._hover(e.pos().x())
 
 
 class ValueField(QDoubleSpinBox):
     """A channel's value, or while the relative color is edited, its signed offset
-    ("add"), its factor ("scale") or its shift toward a pole ("warm", "cool")."""
+    ("add"), its factor ("scale") or its shift toward the target hue ("aim")."""
     REACH = {"L": 1.0, "C": oklab.C_MAX, "h": 180.0}
 
     def __init__(self, kind, decimals, scale):
@@ -571,15 +606,14 @@ class FgBgSwatch(QWidget):
 class ChannelLabel(QLabel):
     """L, C or h; while the relative color is edited, with a delta (offset from
     the base) or a times sign (scale of the base). A click on L or C goes from
-    one to the other; on h, from an offset to a shift toward warm, then cool (a double
-    chevron, orange or blue)."""
-    SIGNS = {None: "", "add": "\u0394", "scale": "\u00d7", "warm": "\u00bb", "cool": "\u00bb"}
-    COLORS = {"warm": "#e8913a", "cool": "#4fa3e0"}
+    one to the other; on h, from an offset to a shift toward the target hue (a double
+    chevron, in that hue) and back."""
+    SIGNS = {None: "", "add": "\u0394", "scale": "\u00d7", "aim": "\u00bb"}
     TIPS = {"add": "Added to the base. Click to scale the base instead.",
             "scale": "Scales the base. Click to add to the base instead."}
-    HUE_TIPS = {"add": "Turns the hue the same way for every base. Click to shift toward warm.",
-                "warm": "Shifts toward warm (orange), whichever way that is. Click for cool.",
-                "cool": "Shifts toward cool (blue), whichever way that is. Click for a plain offset."}
+    HUE_TIPS = {"add": "Turns the hue the same way for every base. Click to shift toward a target hue.",
+                "aim": "Shifts toward the target hue (the ring on the slider, drag it), by the shorter way\n"
+                       "and never past it. Click for a plain offset."}
     clicked = pyqtSignal()
 
     def __init__(self, kind):
@@ -588,10 +622,14 @@ class ChannelLabel(QLabel):
         self.setFixedWidth(16)          # room for the sign
         self.setAlignment(Qt.AlignCenter)
 
-    def show_mode(self, mode):
+    def show_mode(self, mode, target):
         self.setText(self.SIGNS[mode] + self.kind)
-        color = self.COLORS.get(mode)
-        self.setStyleSheet("ChannelLabel { color: %s; }" % color if color else "")
+        style = ""
+        if mode == "aim":               # one lightness, so any hue reads on the panel
+            rgb = oklab.oklch_to_srgb(0.7, min(0.13, oklab.max_chroma(0.7, target)), target)
+            style = "ChannelLabel { color: %s; }" % QColor.fromRgbF(*rgb).name()
+        if style != self.styleSheet():
+            self.setStyleSheet(style)
         if mode:
             self.setCursor(Qt.PointingHandCursor)
             self.setToolTip((self.HUE_TIPS if self.kind == "h" else self.TIPS)[mode])
@@ -620,8 +658,8 @@ class OffsetEditor(QWidget):
         self.fields = {}
         for i, (kind, decimals, scale, reach) in enumerate(self.ROWS):
             scaled = kind in link.scaled
-            aim = link.aim if kind == "h" else None
-            sign = "\u00bb " + aim + " " if aim else "\u00d7" if scaled else "\u0394"
+            aim = kind == "h" and link.aimed
+            sign = "\u00bb" if aim else "\u00d7" if scaled else "\u0394"
             grid.addWidget(QLabel(sign + kind), i + 1, 0)
             lo, hi = relative.NO_LIMITS[kind]
             values = (link.offset[i],) + tuple(link.limits[kind])
@@ -643,6 +681,23 @@ class OffsetEditor(QWidget):
                     lambda v, n=i, k=kind, c=col, sc=unit: self._edit(n, k, c, v / sc))
                 grid.addWidget(spin, i + 1, col + 1)
                 self.fields[kind].append(spin)
+        if link.aimed:
+            grid.addWidget(QLabel("Toward"), len(self.ROWS) + 1, 0)
+            spin = QDoubleSpinBox()
+            spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+            spin.setDecimals(1)
+            spin.setRange(0.0, 360.0)
+            spin.setKeyboardTracking(False)
+            spin.setFixedWidth(56)
+            spin.setAlignment(Qt.AlignRight)
+            spin.setValue(link.target)
+            spin.valueChanged.connect(self._edit_target)
+            grid.addWidget(spin, len(self.ROWS) + 1, 1)
+            self.fields["target"] = [spin]
+
+    def _edit_target(self, hue):
+        self.link.target = hue % 360.0
+        self.changed.emit()
 
     def _edit(self, index, kind, col, value):
         # Only the field that was edited: the others stay exact, not rounded.
@@ -739,17 +794,18 @@ class OklchDocker(DockWidget):
         """Sliders and fields: the color, or its offset while it is the relative one."""
         base = self.reference()
         offset = shared_link().offset if base else None
-        scaled, aim = shared_link().scaled, shared_link().aim
+        scaled = shared_link().scaled
+        target = shared_link().target if base and shared_link().aimed else None
         limits = tuple(shared_link().limits.values()) if base else None
-        shown = (self.lch, self.want_c, base, offset, scaled, aim, limits)
+        shown = (self.lch, self.want_c, base, offset, scaled, target, limits)
         if shown == self.shown:
             return
         self.shown = shown
         for kind, value in zip("LCh", offset or self.lch):
             mode = ("scale" if kind in scaled else "add") if base else None
-            if base and kind == "h" and aim:
-                mode = aim
-            self.labels[kind].show_mode(mode)
+            if kind == "h" and target is not None:
+                mode = "aim"
+            self.labels[kind].show_mode(mode, target)
             self.spins[kind].show_value(value, mode)
             self.sliders[kind].update()
 
@@ -772,7 +828,7 @@ class OklchDocker(DockWidget):
         if pair and self.active == pair.relative_slot:
             link = shared_link()
             if kind == "h":
-                link.next_aim(pair.base)
+                link.set_aimed(pair.base, not link.aimed)
             else:
                 link.set_scaled(pair.base, kind, kind not in link.scaled)
             self._offset_edited()
