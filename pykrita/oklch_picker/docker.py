@@ -19,7 +19,7 @@
   movable) and the fields hold the offset. Shift-drag or right-click a slider to set a
   min or max the relative color never passes, whatever the offset asks; what it rules
   out is darkened. Drag a limit's line to move it. Click the label of L or C to scale
-  the base instead of adding to it.
+  the base instead of adding to it, the label of h to shift toward warm or cool hues.
 Picks go to the active one of Krita's two colors; a color set elsewhere is
 read back about 4 times a second. Colors are sRGB (Krita converts them to the
 image's color space).
@@ -436,7 +436,7 @@ class LchSlider(QWidget):
 
 class ValueField(QDoubleSpinBox):
     """A channel's value, or while the relative color is edited, its signed offset
-    ("add") or its factor ("scale")."""
+    ("add"), its factor ("scale") or its shift toward a pole ("warm", "cool")."""
     REACH = {"L": 1.0, "C": oklab.C_MAX, "h": 180.0}
 
     def __init__(self, kind, decimals, scale):
@@ -462,6 +462,8 @@ class ValueField(QDoubleSpinBox):
             lo, hi = -self.REACH[self.kind], self.REACH[self.kind]
         elif mode == "scale":
             lo, hi = 0.0, relative.MAX_FACTOR
+        elif mode:
+            lo, hi = 0.0, self.REACH[self.kind]
         self.scale = 1 if mode == "scale" else self.unit_scale
         self.blockSignals(True)
         self.setDecimals(2 if mode == "scale" else self.unit_decimals)
@@ -569,7 +571,15 @@ class FgBgSwatch(QWidget):
 class ChannelLabel(QLabel):
     """L, C or h; while the relative color is edited, with a delta (offset from
     the base) or a times sign (scale of the base). A click on L or C goes from
-    one to the other."""
+    one to the other; on h, from an offset to a shift toward warm, then cool (a double
+    chevron, orange or blue)."""
+    SIGNS = {None: "", "add": "\u0394", "scale": "\u00d7", "warm": "\u00bb", "cool": "\u00bb"}
+    COLORS = {"warm": "#e8913a", "cool": "#4fa3e0"}
+    TIPS = {"add": "Added to the base. Click to scale the base instead.",
+            "scale": "Scales the base. Click to add to the base instead."}
+    HUE_TIPS = {"add": "Turns the hue the same way for every base. Click to shift toward warm.",
+                "warm": "Shifts toward warm (orange), whichever way that is. Click for cool.",
+                "cool": "Shifts toward cool (blue), whichever way that is. Click for a plain offset."}
     clicked = pyqtSignal()
 
     def __init__(self, kind):
@@ -579,11 +589,12 @@ class ChannelLabel(QLabel):
         self.setAlignment(Qt.AlignCenter)
 
     def show_mode(self, mode):
-        self.setText({None: "", "add": "\u0394", "scale": "\u00d7"}[mode] + self.kind)
-        if mode and self.kind != "h":
+        self.setText(self.SIGNS[mode] + self.kind)
+        color = self.COLORS.get(mode)
+        self.setStyleSheet("ChannelLabel { color: %s; }" % color if color else "")
+        if mode:
             self.setCursor(Qt.PointingHandCursor)
-            self.setToolTip("Added to the base. Click to scale the base instead." if mode == "add"
-                            else "Scales the base. Click to add to the base instead.")
+            self.setToolTip((self.HUE_TIPS if self.kind == "h" else self.TIPS)[mode])
         else:
             self.unsetCursor()
             self.setToolTip("")
@@ -609,10 +620,12 @@ class OffsetEditor(QWidget):
         self.fields = {}
         for i, (kind, decimals, scale, reach) in enumerate(self.ROWS):
             scaled = kind in link.scaled
-            grid.addWidget(QLabel(("\u00d7" if scaled else "\u0394") + kind), i + 1, 0)
+            aim = link.aim if kind == "h" else None
+            sign = "\u00bb " + aim + " " if aim else "\u00d7" if scaled else "\u0394"
+            grid.addWidget(QLabel(sign + kind), i + 1, 0)
             lo, hi = relative.NO_LIMITS[kind]
             values = (link.offset[i],) + tuple(link.limits[kind])
-            ranges = ((-reach, reach), (lo * scale, hi * scale), (lo * scale, hi * scale))
+            ranges = ((0.0 if aim else -reach, reach), (lo * scale, hi * scale), (lo * scale, hi * scale))
             self.fields[kind] = []
             columns = [(v, span, decimals, scale) for v, span in zip(values, ranges)]
             if scaled:
@@ -681,7 +694,7 @@ class OklchDocker(DockWidget):
             row = QHBoxLayout()
             row.setSpacing(8)
             lab = ChannelLabel(kind)
-            lab.clicked.connect(lambda k=kind: self._toggle_scaled(k))
+            lab.clicked.connect(lambda k=kind: self._next_mode(k))
             slider = LchSlider(self, kind)
             slider.moved.connect(lambda v, k=kind: self._from_slider(k, v))
             slider.limited.connect(self._offset_edited)
@@ -726,14 +739,16 @@ class OklchDocker(DockWidget):
         """Sliders and fields: the color, or its offset while it is the relative one."""
         base = self.reference()
         offset = shared_link().offset if base else None
-        scaled = shared_link().scaled
+        scaled, aim = shared_link().scaled, shared_link().aim
         limits = tuple(shared_link().limits.values()) if base else None
-        shown = (self.lch, self.want_c, base, offset, scaled, limits)
+        shown = (self.lch, self.want_c, base, offset, scaled, aim, limits)
         if shown == self.shown:
             return
         self.shown = shown
         for kind, value in zip("LCh", offset or self.lch):
             mode = ("scale" if kind in scaled else "add") if base else None
+            if base and kind == "h" and aim:
+                mode = aim
             self.labels[kind].show_mode(mode)
             self.spins[kind].show_value(value, mode)
             self.sliders[kind].update()
@@ -752,11 +767,14 @@ class OklchDocker(DockWidget):
         else:
             self._from_slider(kind, v)
 
-    def _toggle_scaled(self, kind):
+    def _next_mode(self, kind):
         pair = self._pair()
         if pair and self.active == pair.relative_slot:
             link = shared_link()
-            link.set_scaled(pair.base, kind, kind not in link.scaled)
+            if kind == "h":
+                link.next_aim(pair.base)
+            else:
+                link.set_scaled(pair.base, kind, kind not in link.scaled)
             self._offset_edited()
 
     def _from_slider(self, kind, v):

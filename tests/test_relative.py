@@ -136,6 +136,51 @@ class LinkTest(unittest.TestCase):
         for a, b in zip(link.asked((0.5, 0.0, 90.0)), dark):
             self.assertAlmostEqual(a, b)
 
+    def test_aim_turns_each_hue_its_shorter_way(self):
+        link = Link()
+        link.offset, link.aim = (0.0, 0.0, 30.0), "warm"
+        for base, warm, cool in ((142.0, 112.0, 172.0), (330.0, 0.0, 300.0), (264.0, 294.0, 240.0),
+                                 (50.0, 60.0, 20.0), (60.0, 60.0, 30.0)):
+            for link.aim, expected in (("warm", warm), ("cool", cool)):
+                h = link.result((0.6, 0.05, base))[2]
+                self.assertAlmostEqual(relative.wrap(h - expected), 0.0)
+        self.assertEqual(link.offset, (0.0, 0.0, 30.0))
+
+    def test_aimed_picks(self):
+        link = Link()
+        link.aim = "warm"
+        green = (0.6, 0.05, 142.0)
+        for value, amount in ((122.0, 20.0), (160.0, 0.0), (30.0, 82.0), (60.0, 82.0)):
+            link.take_channel(green, "h", value)
+            self.assertAlmostEqual(link.offset[2], amount)
+
+    def test_aim_keeps_its_amount_at_the_pole(self):
+        link = Link()
+        link.offset, link.aim = (0.0, 0.0, 30.0), "warm"
+        near_pole = (0.6, 0.05, 50.0)
+        link.take(near_pole, (0.5, 0.04, link.result(near_pole)[2]))     # L and C picked
+        self.assertEqual(link.offset[2], 30.0)
+
+    def test_next_aim(self):
+        link = Link()
+        green = (0.6, 0.05, 142.0)
+        link.offset = (0.0, 0.0, 30.0)
+        seen = []
+        for _ in range(3):
+            link.next_aim(green)
+            seen.append((link.aim, link.offset[2], round(link.result(green)[2], 6)))
+        self.assertEqual(seen, [("warm", 30.0, 112.0), ("cool", 30.0, 172.0), (None, 30.0, 172.0)])
+
+    def test_start_drops_an_aim_that_cannot_lead_there(self):
+        green = (0.6, 0.05, 142.0)
+        for hue, aim, offset in ((120.0, "warm", 22.0), (170.0, None, 28.0)):
+            link = Link()
+            link.aim = "warm"
+            link.start(green, (0.5, 0.05, hue), "fg")
+            self.assertEqual(link.aim, aim)
+            self.assertAlmostEqual(link.offset[2], offset)
+            self.assertAlmostEqual(link.result(green)[2], hue)
+
     def test_end_beside(self):
         link = Link()
         self.assertEqual(link.end_beside("L", 0.2, 0.5), 0)
@@ -176,7 +221,9 @@ class LinkTest(unittest.TestCase):
         link.base_slot = "fg"                   # swapped since
         link.limits["L"] = (0.1, 0.9)
         link.set_scaled(LIT, "C", True)
+        link.aim = "cool"
         back = Link.loads(link.dumps())
+        self.assertEqual(back.aim, "cool")
         self.assertEqual(back.scaled, frozenset("C"))
         self.assertEqual((back.on, back.base_slot, back.start_slot, back.offset, back.limits),
                          (True, "fg", "bg", link.offset, link.limits))
