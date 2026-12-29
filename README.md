@@ -28,6 +28,7 @@ Start Krita, then **Settings → Dockers → OKLCH Color**. Remove with `-Uninst
 | `[python] enable_oklch_picker=true` | `%LOCALAPPDATA%\kritarc` (backup `kritarc.bak-oklch-<time>` first) |
 
 ## Develop
+- `Install-OklchPicker.ps1 -Link` (once, Krita closed): links the installed plugin to this folder instead of copying it, so a restart of Krita loads your changes.
 - `pykrita/oklch_picker/oklab.py`: conversions, gamut test, max chroma (binary search). Tests: `python -m unittest discover -s tests`.
 - `pykrita/oklch_picker/relative.py`: the link's offset, limits and swap detection, no Krita import (tested too).
 - `pykrita/oklch_picker/docker.py`: the docker.

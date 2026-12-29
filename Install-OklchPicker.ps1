@@ -5,10 +5,14 @@
   Copies pykrita\ into %APPDATA%\krita\pykrita and enables the plugin in kritarc
   ([python] enable_oklch_picker=true). Close Krita first: it rewrites kritarc on exit.
   Then show the docker: Settings > Dockers > OKLCH Color.
+.PARAMETER Link
+  For development: links the plugin folder to this repo instead of copying it, so a
+  restart of Krita is enough to load a change. Run again without -Link to go back to a copy.
 .PARAMETER Uninstall
   Removes the plugin files and the kritarc entry.
 #>
 param(
+    [switch]$Link,
     [switch]$Uninstall,
     [string]$KritarcPath = (Join-Path $env:LOCALAPPDATA 'kritarc'),
     [string]$ResourceDir = (Join-Path $env:APPDATA 'krita')
@@ -18,6 +22,15 @@ $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 if (-not $PSBoundParameters.ContainsKey('KritarcPath') -and (Get-Process krita -ErrorAction SilentlyContinue)) {
     throw 'Krita is running. Close it first (it rewrites kritarc on exit).'
+}
+
+# Removes a file or folder. A link is removed alone: Remove-Item -Recurse could reach
+# through it and delete the files it points to.
+function Remove-Target([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $item.Delete() }
+    else { Remove-Item -LiteralPath $Path -Recurse -Force }
 }
 
 $pykrita = Join-Path $ResourceDir 'pykrita'
@@ -44,15 +57,21 @@ if ($sec -ge 0) {
 }
 
 if ($Uninstall) {
-    foreach ($t in $targets) { if (Test-Path $t) { Remove-Item $t -Recurse -Force; Write-Host "Removed $t" } }
+    foreach ($t in $targets) { if (Get-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue) { Remove-Target $t; Write-Host "Removed $t" } }
     if ($existing -ge 0) { $lines.RemoveAt($existing) }
 } else {
     New-Item -ItemType Directory -Force -Path $pykrita | Out-Null
-    if (Test-Path $targets[1]) { Remove-Item $targets[1] -Recurse -Force }
+    $targets | ForEach-Object { Remove-Target $_ }
     Copy-Item (Join-Path $Here 'pykrita\oklch_picker.desktop') $targets[0] -Force
-    Copy-Item (Join-Path $Here 'pykrita\oklch_picker') $targets[1] -Recurse -Force
-    Get-ChildItem $targets[1] -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
-    $targets | ForEach-Object { Write-Host "Installed $_" }
+    $src = Join-Path $Here 'pykrita\oklch_picker'
+    if ($Link) {
+        New-Item -ItemType Junction -Path $targets[1] -Value $src | Out-Null
+        Write-Host "Linked $($targets[1]) -> $src"
+    } else {
+        Copy-Item $src $targets[1] -Recurse -Force
+        Get-ChildItem $targets[1] -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
+        $targets | ForEach-Object { Write-Host "Installed $_" }
+    }
     if ($existing -ge 0) {
         $lines[$existing] = "$key=true"
     } elseif ($sec -ge 0) {
