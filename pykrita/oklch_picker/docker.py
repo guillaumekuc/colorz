@@ -7,7 +7,8 @@
   bottom-left. Lightness is linear across it, so
   lines of equal L are straight; chroma runs from the grey edge (0) to the two
   outer edges (the sRGB gamut edge at that L). Every in-gamut color of the hue
-  is in the triangle, chroma is stretched per row to fill it.
+  is in the triangle, chroma is stretched per row to fill it. Shift while dragging
+  keeps the lightness: only chroma changes.
 - Sliders, one row each: L and C drawn at the other two current values; h is
   fixed (each hue at its cusp) so the hue stays readable at low chroma. Dragging
   past an end of h goes on from the other end.
@@ -126,6 +127,8 @@ class HueTriangle(QWidget):
         self.image = None
         self.image_key = None
         self.mode = None
+        self.held_L = None        # the lightness Shift keeps during a triangle drag
+        self.setToolTip("Hold Shift while dragging in the triangle to keep the lightness.")
         self.setMinimumSize(150, 150)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
@@ -156,10 +159,9 @@ class HueTriangle(QWidget):
         Cu = QPointF(cx + r, cy)
         return QPointF(cx, cy), R, T, K, W, Cu
 
-    def to_point(self, L, C):
+    def _row(self, L):
+        """The line of equal lightness L: its grey end and its gamut end."""
         _c, _R, _T, K, W, Cu = self._geometry()
-        cm = self.cmax_at(L)
-        u = min(1.0, C / cm) if cm > 1e-6 else 0.0
         G = K + (W - K) * L
         Lc = self.Lc
         if L >= Lc:
@@ -167,7 +169,21 @@ class HueTriangle(QWidget):
             B = Cu + (W - Cu) * t
         else:
             B = K + (Cu - K) * (L / Lc if Lc > 0 else 0.0)
+        return G, B
+
+    def to_point(self, L, C):
+        cm = self.cmax_at(L)
+        u = min(1.0, C / cm) if cm > 1e-6 else 0.0
+        G, B = self._row(L)
         return G + (B - G) * u
+
+    def chroma_along(self, P, L):
+        """Chroma of the point of L's line nearest to P."""
+        G, B = self._row(L)
+        d, v = B - G, P - G
+        length2 = d.x() ** 2 + d.y() ** 2
+        u = (v.x() * d.x() + v.y() * d.y()) / length2 if length2 > 1e-9 else 0.0
+        return min(1.0, max(0.0, u)) * self.cmax_at(L)
 
     def from_point(self, P, K, W, Cu):
         """Widget point -> (L, u); points outside are clamped onto the triangle."""
@@ -253,12 +269,17 @@ class HueTriangle(QWidget):
         a = math.degrees(math.atan2(-(pos.y() - center.y()), pos.x() - center.x()))
         return (180 + HUE_AT_LEFT - a) % 360
 
-    def _handle(self, pos):
+    def _handle(self, pos, keep_lightness):
         center, R, T, K, W, Cu = self._geometry()
         L, C, h = self.picker.lch
         if self.mode == "ring":
             self.picked.emit(L, C, self._hue_at(pos, center))
+        elif self.mode == "triangle" and keep_lightness:
+            if self.held_L is None:
+                self.held_L = L
+            self.picked.emit(self.held_L, self.chroma_along(QPointF(pos), self.held_L), h)
         elif self.mode == "triangle":
+            self.held_L = None
             L, u = self.from_point(QPointF(pos), K, W, Cu)
             self.picked.emit(L, u * self.cmax_at(L), h)
 
@@ -268,11 +289,12 @@ class HueTriangle(QWidget):
         center, R, T, _K, _W, _Cu = self._geometry()
         dist = math.hypot(e.pos().x() - center.x(), e.pos().y() - center.y())
         self.mode = "ring" if dist >= R - T - 2 else "triangle"
-        self._handle(e.pos())
+        self.held_L = None
+        self._handle(e.pos(), bool(e.modifiers() & Qt.ShiftModifier))
 
     def mouseMoveEvent(self, e):
         if e.buttons() & Qt.LeftButton and self.mode:
-            self._handle(e.pos())
+            self._handle(e.pos(), bool(e.modifiers() & Qt.ShiftModifier))
 
     def mouseReleaseEvent(self, _e):
         self.mode = None
