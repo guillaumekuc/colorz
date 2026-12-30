@@ -13,6 +13,7 @@ from PyQt5 import QtCore
 from . import color, oklab, painting
 
 SAMPLES = 128           # lightness samples of the gamut edge for one hue
+DOT_ROOM = 10           # on both sides of the ring, for the dots of the chroma keys
 NEARLY_NOTHING = 1e-9
 
 
@@ -39,14 +40,13 @@ class Row(typing.NamedTuple):
 
 
 class WheelGeometry:
-    def __init__(self, width, height, room, gamut):
-        """room is left on both sides of the ring, for the dots of the chroma keys."""
+    def __init__(self, width, height, gamut):
         middle_left, middle_top = width / 2, height / 2
         self.gamut = gamut
         self.center = QtCore.QPointF(middle_left, middle_top)
-        self.outer_radius = min(middle_left, middle_top) - 2 - room
+        self.outer_radius = min(middle_left, middle_top) - 2 - DOT_ROOM
         self.inner_radius = self.outer_radius - max(10.0, self.outer_radius * 0.14)
-        radius = self.inner_radius - max(4, room)
+        radius = self.inner_radius - DOT_ROOM
         half_height = radius * math.cos(math.pi / 6)
         self.black = QtCore.QPointF(middle_left - radius / 2, middle_top + half_height)
         self.white = QtCore.QPointF(middle_left - radius / 2, middle_top - half_height)

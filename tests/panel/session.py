@@ -4,6 +4,7 @@ import math
 from . import driver, fake_krita
 
 SLIDER_MIDDLE = 9
+CHROMA_MAX = 0.33       # at the C slider's right end
 LINK_MARK = (40, 6)
 FOREGROUND_SPOT = (6, 20)
 BACKGROUND_SPOT = (40, 40)
@@ -22,6 +23,11 @@ def ring_spot(user, angle, depth):
 
 def slider_spot(user, channel, share):
     return round((user.sliders[channel].width() - 1) * share), SLIDER_MIDDLE
+
+
+def held_share(user):
+    """Where the C slider's colors end: the chroma sRGB holds, from the field's tooltip."""
+    return float(user.fields["C"].toolTip().split()[-1]) / CHROMA_MAX
 
 
 def pick(user):
@@ -146,9 +152,21 @@ def chroma_keys(user):
     user.drag(user.wheel, [second_key, ring_spot(user, 40, 4), ring_spot(user, 80, 4)])
     user.note("key dragged around the ring")
     moved_key = ring_spot(user, 80, 4)
-    for curve in ("Smooth", "Low for longer", "Low for longest", "Round"):
-        user.menu(user.wheel, moved_key, curve)
-        user.note("curve " + curve)
+    user.hover(user.wheel, moved_key)
+    user.note("over a key")
+    user.hover(user.wheel, (user.wheel.width() // 2, user.wheel.height() // 2))
+    user.fields["h"].setValue(250.0)
+    user.note("away from the key")
+    across, down = moved_key
+    user.press(user.wheel, moved_key)
+    user.move(user.wheel, (across + 1, down + 1))
+    user.release(user.wheel, moved_key)
+    user.note("key clicked: its exact hue")
+    user.menu(chroma, slider_spot(user, "C", 0.9), "Set maximum key")
+    user.note("key at 100%")
+    edge = slider_spot(user, "C", held_share(user))
+    user.drag(chroma, [edge, slider_spot(user, "C", 0.15)])
+    user.note("key at 100% dragged down on the slider")
     user.menu(user.wheel, moved_key, "Max chroma", (35.0, True))
     user.note("key typed")
     user.menu(user.wheel, moved_key, "Max chroma", (90.0, False))
@@ -157,6 +175,11 @@ def chroma_keys(user):
     user.note("dialog and menu left, no menu in the triangle")
     user.menu(user.wheel, moved_key, "Delete")
     user.note("key deleted")
+    user.menu(chroma, slider_spot(user, "C", 0.1), "Set maximum key")
+    hue = user.fields["h"].value()
+    user.click(user.wheel, ring_spot(user, 180 + 29.2 - hue, 4), driver.CTRL)
+    user.wait()
+    user.note("key deleted with ctrl-click")
 
 
 def link(user):
