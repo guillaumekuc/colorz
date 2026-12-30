@@ -39,7 +39,7 @@ Click a label to change how its channel follows the base:
 
 ## Chroma keys: how strong each hue may get
 
-![Greens kept low, blues left free: the linked color never passes the limit of its hue](docs/keys.gif)
+![Reds at 35%, greens and purples at 20%, blues free: the linked color stays inside the mask, also drawn on the hue circle](docs/keys.gif)
 
 Decide once, e.g. reds at 35%, greens and purples at 20%, blues untouched (a 100% key), then pick freely. The hues between two keys blend from one to the other; a single key counts for every hue. Shared by both colors like the L range: a pick may pass them, with the warning sign, the relative color never does.
 
