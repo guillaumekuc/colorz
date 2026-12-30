@@ -119,13 +119,13 @@ class HueWheel(QtWidgets.QWidget):
 
     def _shade_ruled_out(self, painter, geometry):
         """Darken what the lightness range and the chroma keys rule out at this hue, once
-        where both do."""
+        where both do: the outlines all turn the same way, so a winding fill joins them.
+        QPainterPath.united loses one of them at some hues."""
         ruled_out = QtGui.QPainterPath()
+        ruled_out.setFillRule(QtCore.Qt.WindingFill)
         for outline in (*self._ruled_out_lightness(geometry), *self._ruled_out_chroma(geometry)):
-            part = QtGui.QPainterPath()
-            part.addPolygon(QtGui.QPolygonF(outline))
-            part.closeSubpath()
-            ruled_out = ruled_out.united(part)
+            ruled_out.addPolygon(QtGui.QPolygonF(outline))
+            ruled_out.closeSubpath()
         painter.fillPath(ruled_out, SHADE)
 
     def _ruled_out_lightness(self, geometry):
@@ -138,7 +138,7 @@ class HueWheel(QtWidgets.QWidget):
         black, white, tip = geometry.black, geometry.white, geometry.tip
         parts = self.keys.parts(geometry.gamut.hue)
         grey = black + (white - black) * geometry.gamut.cusp_lightness
-        outlines = {limits.MINIMUM: [black, white], limits.MAXIMUM: [black, tip, white]}
+        outlines = {limits.MINIMUM: [white, black], limits.MAXIMUM: [black, tip, white]}
 
         return [[*outline, grey + (tip - grey) * parts.end(end)]
                 for end, outline in outlines.items()
