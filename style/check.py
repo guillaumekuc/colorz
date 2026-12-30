@@ -13,7 +13,7 @@ FUNCTION_LINES = 60
 FILE_LINES = 1000
 NESTING = 2
 CHECKED_FOLDERS = ("pykrita", "style", "tests")
-PACKAGES = ("PyQt5",)
+PACKAGES = ("PyQt5", "colorz", "panel", "style")     # whose modules are imported by name
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 BLOCKS = (ast.If, ast.For, ast.While, ast.With, ast.Try)
 EXITS = (ast.Return, ast.Raise, ast.Continue, ast.Break)
@@ -98,8 +98,7 @@ class Checker:
         if not isinstance(node, ast.ImportFrom):
             return
 
-        is_package = not node.module or node.module in PACKAGES or node.module == "panel"
-        if not is_package:
+        if node.module and node.module not in PACKAGES:
             self.report(node, "whole-imports", "from %s: import the module" % node.module)
 
     def _check_index(self, node):
