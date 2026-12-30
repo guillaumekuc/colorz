@@ -1,6 +1,9 @@
-from krita import DockWidgetFactory, DockWidgetFactoryBase, Krita
+import functools
 
-from .docker import OklchDocker
+import krita
 
-Krita.instance().addDockWidgetFactory(
-    DockWidgetFactory("colorz", DockWidgetFactoryBase.DockRight, OklchDocker))
+from . import docker, session
+
+krita.Krita.instance().addDockWidgetFactory(krita.DockWidgetFactory(
+    "colorz", krita.DockWidgetFactoryBase.DockRight,
+    functools.partial(docker.OklchDocker, session.Session())))

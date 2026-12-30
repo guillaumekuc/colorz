@@ -5,142 +5,184 @@ Matrices from Bjorn Ottosson, "A perceptual color space for image processing",
 """
 import math
 
-C_MAX = 0.33          # chroma axis of the picker; sRGB peaks near 0.32
-EPS = 1e-7            # gamut tolerance on 0..1 channels (rounding only)
+from . import color
+
+CHROMA_MAX = 0.33           # chroma axis of the picker; sRGB peaks near 0.32
+ROUNDING = 1e-7             # gamut tolerance on 0..1 channels
+GREY_CHROMA = 2e-4          # below it the hue is noise
+SEARCH_STEPS = 16
+CUSP_STEPS = 32
+GOLDEN_RATIO = (math.sqrt(5) - 1) / 2
 
 
-def _cbrt(x):
-    return math.copysign(abs(x) ** (1.0 / 3.0), x)
+def _cube_root(value):
+    return math.copysign(abs(value) ** (1.0 / 3.0), value)
 
 
-def srgb_to_linear(c):
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+def _clamped(value):
+    return min(1.0, max(0.0, value))
 
 
-def linear_to_srgb(c):
-    if c <= 0.0031308:
-        return 12.92 * c
-    return 1.055 * c ** (1.0 / 2.4) - 0.055
+def srgb_to_linear(value):
+    if value <= 0.04045:
+        return value / 12.92
+
+    return ((value + 0.055) / 1.055) ** 2.4
 
 
-def linear_srgb_to_oklab(r, g, b):
-    l_ = _cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-    m_ = _cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-    s_ = _cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
-    return (0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
-            1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
-            0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_)
+def linear_to_srgb(value):
+    if value <= 0.0031308:
+        return 12.92 * value
+
+    return 1.055 * value ** (1.0 / 2.4) - 0.055
 
 
-def oklab_to_linear_srgb(L, a, b):
-    l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
-    m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
-    s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3
-    return (+4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-            -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
+def linear_srgb_to_oklab(red, green, blue):
+    """(lightness, green-red axis, blue-yellow axis)."""
+    long = _cube_root(0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue)
+    medium = _cube_root(0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue)
+    short = _cube_root(0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue)
+
+    return (0.2104542553 * long + 0.7936177850 * medium - 0.0040720468 * short,
+            1.9779984951 * long - 2.4285922050 * medium + 0.4505937099 * short,
+            0.0259040371 * long + 0.7827717662 * medium - 0.8086757660 * short)
 
 
-def oklch_to_linear(L, C, h):
-    rad = math.radians(h)
-    return oklab_to_linear_srgb(L, C * math.cos(rad), C * math.sin(rad))
+def oklab_to_linear_srgb(lightness, green_red, blue_yellow):
+    """A plain tuple: called thousands of times for each hue shown."""
+    long = (lightness + 0.3963377774 * green_red + 0.2158037573 * blue_yellow) ** 3
+    medium = (lightness - 0.1055613458 * green_red - 0.0638541728 * blue_yellow) ** 3
+    short = (lightness - 0.0894841775 * green_red - 1.2914855480 * blue_yellow) ** 3
+
+    return (+4.0767416621 * long - 3.3077115913 * medium + 0.2309699292 * short,
+            -1.2684380046 * long + 2.6097574011 * medium - 0.3413193965 * short,
+            -0.0041960863 * long - 0.7034186147 * medium + 1.7076147010 * short)
 
 
-def in_gamut(rgb):
-    return all(-EPS <= c <= 1 + EPS for c in rgb)
+def oklch_to_linear(lch):
+    lightness, chroma, hue = lch
+    angle = math.radians(hue)
+
+    return oklab_to_linear_srgb(lightness, chroma * math.cos(angle), chroma * math.sin(angle))
 
 
-def oklch_to_srgb(L, C, h):
-    """sRGB 0..1, clamped. Check in_gamut(oklch_to_linear(...)) first if it matters."""
-    return tuple(min(1.0, max(0.0, linear_to_srgb(min(1.0, max(0.0, c)))))
-                 for c in oklch_to_linear(L, C, h))
+def is_in_gamut(linear):
+    return all(-ROUNDING <= value <= 1 + ROUNDING for value in linear)
 
 
-def srgb_to_oklch(r, g, b, hue_if_grey=0.0):
-    """r, g, b in 0..1 -> (L, C, h in degrees). Greys keep hue_if_grey."""
-    L, a, bb = linear_srgb_to_oklab(srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b))
-    C = math.hypot(a, bb)
-    h = math.degrees(math.atan2(bb, a)) % 360.0 if C > 2e-4 else hue_if_grey
-    return L, C, h
+def oklch_to_srgb(lch):
+    """Clamped: check is_in_gamut(oklch_to_linear(lch)) first if that matters."""
+    red, green, blue = oklch_to_linear(lch)
+
+    return color.Rgb(_clamped(linear_to_srgb(_clamped(red))),
+                     _clamped(linear_to_srgb(_clamped(green))),
+                     _clamped(linear_to_srgb(_clamped(blue))))
 
 
-def max_chroma(L, h, steps=16):
+def srgb_to_oklch(rgb, hue_if_grey=0.0):
+    lightness, green_red, blue_yellow = linear_srgb_to_oklab(*map(srgb_to_linear, rgb))
+    chroma = math.hypot(green_red, blue_yellow)
+    hue = hue_if_grey
+    if chroma > GREY_CHROMA:
+        hue = math.degrees(math.atan2(blue_yellow, green_red)) % 360.0
+
+    return color.Lch(lightness, chroma, hue)
+
+
+def max_chroma(lightness, hue):
     """Largest chroma inside sRGB at this lightness and hue (binary search)."""
-    if L <= 0.0 or L >= 1.0:
+    if lightness <= 0.0 or lightness >= 1.0:
         return 0.0
-    lo, hi = 0.0, C_MAX
-    if in_gamut(oklch_to_linear(L, hi, h)):
-        return hi
-    for _ in range(steps):
-        mid = (lo + hi) / 2
-        if in_gamut(oklch_to_linear(L, mid, h)):
-            lo = mid
+    if is_in_gamut(oklch_to_linear((lightness, CHROMA_MAX, hue))):
+        return CHROMA_MAX
+
+    inside, outside = 0.0, CHROMA_MAX
+    for _step in range(SEARCH_STEPS):
+        middle = (inside + outside) / 2
+        if is_in_gamut(oklch_to_linear((lightness, middle, hue))):
+            inside = middle
         else:
-            hi = mid
-    return lo
+            outside = middle
+
+    return inside
 
 
-def cusp(h, iterations=32):
-    """(L, C) of the most chromatic sRGB color at this hue (golden-section search on L)."""
-    g = (math.sqrt(5) - 1) / 2
-    lo, hi = 0.0, 1.0
-    a, b = hi - g * (hi - lo), lo + g * (hi - lo)
-    fa, fb = max_chroma(a, h), max_chroma(b, h)
-    for _ in range(iterations):
-        if fa < fb:
-            lo, a, fa = a, b, fb
-            b = lo + g * (hi - lo)
-            fb = max_chroma(b, h)
+def fitted(lch):
+    """The color with only its chroma lowered to fit sRGB."""
+    return lch._replace(chroma=min(lch.chroma, max_chroma(lch.lightness, lch.hue)))
+
+
+def cusp(hue):
+    """The most chromatic sRGB color of a hue (golden-section search on the lightness)."""
+    low, high = 0.0, 1.0
+    lower = high - GOLDEN_RATIO * (high - low)
+    upper = low + GOLDEN_RATIO * (high - low)
+    lower_chroma, upper_chroma = max_chroma(lower, hue), max_chroma(upper, hue)
+    for _step in range(CUSP_STEPS):
+        if lower_chroma < upper_chroma:
+            low, lower, lower_chroma = lower, upper, upper_chroma
+            upper = low + GOLDEN_RATIO * (high - low)
+            upper_chroma = max_chroma(upper, hue)
         else:
-            hi, b, fb = b, a, fa
-            a = hi - g * (hi - lo)
-            fa = max_chroma(a, h)
-    L = (lo + hi) / 2
-    return L, max_chroma(L, h)
+            high, upper, upper_chroma = upper, lower, lower_chroma
+            lower = high - GOLDEN_RATIO * (high - low)
+            lower_chroma = max_chroma(lower, hue)
+    lightness = (low + high) / 2
+
+    return color.Lch(lightness, max_chroma(lightness, hue), hue)
 
 
-def lightness_with(C, L, h, cusp_L, steps=16):
-    """The lightness nearest to L where chroma C is still inside sRGB. cusp_L is the hue's
-    cusp(h)[0], returned if no lightness holds that much chroma."""
-    if max_chroma(L, h) >= C:
-        return L
-    out, fits = L, cusp_L
-    for _ in range(steps):
-        mid = (out + fits) / 2
-        if max_chroma(mid, h) >= C:
-            fits = mid
+def nearest_lightness(lch, cusp_lightness):
+    """The lightness nearest to the color's where its chroma is still inside sRGB.
+    cusp_lightness, that of the hue's cusp, is returned if none holds that much chroma."""
+    lightness, chroma, hue = lch
+    if max_chroma(lightness, hue) >= chroma:
+        return lightness
+
+    outside, inside = lightness, cusp_lightness
+    for _step in range(SEARCH_STEPS):
+        middle = (outside + inside) / 2
+        if max_chroma(middle, hue) >= chroma:
+            inside = middle
         else:
-            out = mid
-    return fits
+            outside = middle
+
+    return inside
 
 
 def to_hex(rgb):
-    return "#" + "".join("%02x" % round(c * 255) for c in rgb)
+    return "#" + "".join("%02x" % round(value * 255) for value in rgb)
 
 
-def css_oklch(L, C, h):
-    return "oklch(%.1f%% %.3f %.1f)" % (L * 100, C, h)
+def css_oklch(lch):
+    return "oklch(%.1f%% %.3f %.1f)" % (lch.lightness * 100, lch.chroma, lch.hue)
 
 
 def parse(text, hue_if_grey=0.0):
-    """'#rrggbb', 'rrggbb' or 'oklch(L% C h)' / 'oklch(L C h)' -> (L, C, h) or None."""
-    t = text.strip().lower()
-    if t.startswith("oklch(") and t.endswith(")"):
-        parts = t[6:-1].replace(",", " ").replace("/", " ").split()
-        if len(parts) < 3:
-            return None
-        try:
-            L = float(parts[0].rstrip("%")) / (100 if parts[0].endswith("%") else 1)
-            return max(0.0, min(1.0, L)), max(0.0, float(parts[1])), float(parts[2].rstrip("deg")) % 360
-        except ValueError:
-            return None
-    t = t.lstrip("#")
-    if len(t) == 3:
-        t = "".join(ch * 2 for ch in t)
-    if len(t) == 6:
-        try:
-            r, g, b = (int(t[i:i + 2], 16) / 255 for i in (0, 2, 4))
-        except ValueError:
-            return None
-        return srgb_to_oklch(r, g, b, hue_if_grey)
-    return None
+    """'#rrggbb', '#rgb' or 'oklch(L% C h)' / 'oklch(L C h)' -> color, or None."""
+    text = text.strip().lower()
+    try:
+        if text.startswith("oklch(") and text.endswith(")"):
+            return _parse_oklch(text[len("oklch("):-1])
+
+        return srgb_to_oklch(_parse_hex(text.lstrip("#")), hue_if_grey)
+    except ValueError:
+        return None
+
+
+def _parse_oklch(values):
+    lightness, chroma, hue, *_alpha = values.replace(",", " ").replace("/", " ").split()
+    unit = 100 if lightness.endswith("%") else 1
+
+    return color.Lch(_clamped(float(lightness.rstrip("%")) / unit),
+                     max(0.0, float(chroma)),
+                     float(hue.rstrip("deg")) % 360)
+
+
+def _parse_hex(digits):
+    if len(digits) == 3:
+        digits = "".join(digit * 2 for digit in digits)
+    if len(digits) != 6:
+        raise ValueError(digits)
+
+    return color.Rgb(*(int(digits[start:start + 2], 16) / 255 for start in (0, 2, 4)))

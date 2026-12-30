@@ -20,6 +20,7 @@ def record(plugin_folder):
     qt_application.setFont(QtGui.QFont("Arial", 9))
     krita_application = fake_krita.install()
     sys.path.insert(0, os.path.abspath(plugin_folder))
+    sys.modules.pop("colorz", None)     # the tests' stand-in, see tests/__init__.py
     importlib.import_module("colorz")
     session = importlib.import_module(".session", __package__)
 
