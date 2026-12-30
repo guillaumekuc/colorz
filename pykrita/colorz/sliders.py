@@ -361,10 +361,14 @@ class ChromaSlider(ChannelSlider):
             share, lambda chroma: self.picker.lch._replace(chroma=chroma)), share
 
     def _placed_limits(self):
-        parts, held_chroma = self.link.keys.parts(self.picker.lch.hue), self._held_chroma()
+        """Those of a key of this hue too when it rules nothing out (a max at 100%, a min at
+        0%): its line is there to drag."""
+        chroma_keys, hue = self.link.keys, self.picker.lch.hue
+        parts, held_chroma = chroma_keys.parts(hue), self._held_chroma()
 
         return [PlacedLimit(end, parts.end(end) * held_chroma) for end in limits.ENDS
-                if parts.end(end) != keys.NO_KEY.end(end)]
+                if parts.end(end) != keys.NO_KEY.end(end)
+                or chroma_keys.find(end, hue) is not None]
 
     def _shades(self):
         edges = {limits.MINIMUM: self._across(0.0),
