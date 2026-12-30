@@ -16,7 +16,8 @@ CHANNEL_RANGES = {color.LIGHTNESS: limits.Limits(0.0, 1.0),
 GRADIENT_SAMPLES = 48
 LIMIT_GRAB = 4          # how close to a limit's line a press takes it, in pixels
 SHADE = QtGui.QColor(0, 0, 0, 165)
-SHARED_RANGE_TIP = ("Range shared by both colors; only the linked color is kept inside it.\n")
+SHARED_RANGE_TIP = ("Range shared by both colors: picks stay inside it. "
+                    "A color set elsewhere in Krita can be outside.\n")
 LIMITS_TIP = ("Shift-drag left of the color sets a minimum, right of it a maximum.\n"
               "Drag a limit's line to move it, to the slider's end to remove it. "
               "Right-click: menu.")
@@ -274,7 +275,7 @@ class LightnessSlider(RangeSlider):
     tip = SHARED_RANGE_TIP + LIMITS_TIP
 
     def _gradient(self):
-        wanted = self.picker.lch._replace(chroma=self.picker.wanted_chroma)
+        wanted = self.picker.lch._replace(chroma=self.picker.wanted.chroma)
 
         return self._sampled_gradient(
             1.0, lambda lightness: oklab.fitted(wanted._replace(lightness=lightness))), 1.0

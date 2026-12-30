@@ -14,7 +14,8 @@ class OklchDocker(krita.DockWidget):
     """Mediator (GoF) between the widgets, which only know the docker, Krita's two colors and
     the link. The widgets tell it by signals (Observer).
 
-    Picks go to the active one of Krita's colors; a color set elsewhere is read back."""
+    Picks go to the active one of Krita's colors, within the shared limits; a color set
+    elsewhere is read back, and may be outside them."""
 
     def __init__(self, session):
         super().__init__()
@@ -22,7 +23,8 @@ class OklchDocker(krita.DockWidget):
         self.session = session
         self.krita_colors = krita_colors.KritaColors()
         self.lch = color.Lch(0.7, 0.12, 250.0)
-        self.wanted_chroma = 0.12   # as picked; the shown one is clipped to the gamut
+        self.wanted = self.lch      # as asked for; the shown one is kept in the limits and sRGB
+        self.bounds = self.link.shared_limits()     # as last applied to the color edited here
         self.sent_rgb = None        # last color sent to Krita, to ignore its echo
         self.active = color.FOREGROUND
         self.other_rgb = color.WHITE        # of the slot this picker does not edit
@@ -119,7 +121,7 @@ class OklchDocker(krita.DockWidget):
     def _refresh_rows(self):
         """Sliders and fields: the color, or its offset while it is the relative one."""
         base = self.reference()
-        shown = (self.lch, self.wanted_chroma, base, self.link.dumps())
+        shown = (self.lch, self.wanted.chroma, base, self.link.dumps())
         if shown == self.shown:
             return
 
@@ -134,10 +136,10 @@ class OklchDocker(krita.DockWidget):
 
     # Picks
 
-    def _pick(self, lch):
-        """Take a color picked here, its chroma as asked for."""
-        self.wanted_chroma = lch.chroma
-        self._show_color(lch)
+    def _pick(self, wanted):
+        """Take a color picked here, kept within the shared limits."""
+        self.wanted = wanted
+        self._show_color(self.link.bounded(wanted))
         if self._send_linked():
             return
 
@@ -149,18 +151,21 @@ class OklchDocker(krita.DockWidget):
         if lch.hue != self.lch.hue:
             self._pick_channel(color.HUE, lch.hue)
         else:
-            self._pick(lch)
+            self._pick(self.link.bounded(lch))
 
     def _pick_channel(self, channel, value):
+        """The other two stay as asked for, even where the limits hide part of them."""
         current_pair = self._relative_pair()
         if current_pair:
             self.link.take_channel(current_pair.base, channel, value)
             self._apply_link()
         else:
-            wanted = self.lch._replace(chroma=self.wanted_chroma)
-            self._pick(wanted.with_channel(channel, value))
+            wanted = self.wanted.with_channel(channel, value)
+            kept = self.link.bounded(wanted).channel(channel)
+            self._pick(wanted.with_channel(channel, kept))
 
     def _type_channel(self, channel, value):
+        self.shown = None           # a number the limits refuse is set back
         if self.fields[channel].mode:
             self.link.set_channel(channel, value)
             self._apply_link()
@@ -188,9 +193,8 @@ class OklchDocker(krita.DockWidget):
         return True
 
     def _show_reading(self, rgb):
-        lch = oklab.srgb_to_oklch(rgb, self.lch.hue)
-        self.wanted_chroma = lch.chroma
-        self._show_color(lch)
+        self.wanted = oklab.srgb_to_oklch(rgb, self.lch.hue)
+        self._show_color(self.wanted)
 
     def _activate(self, slot):
         if slot == self.active:
@@ -292,13 +296,13 @@ class OklchDocker(krita.DockWidget):
             return False
 
         if self.active == current_pair.base_slot:
-            current_pair.base = self.lch
+            current_pair.set_base(self.lch, self.wanted)
             self._push(current_pair, self.active, oklab.oklch_to_srgb(self.lch))
         else:
-            self.link.take(current_pair.base, self.lch._replace(chroma=self.wanted_chroma))
+            self.link.take(current_pair.base, self.lch._replace(chroma=self.wanted.chroma))
         self._push_relative(current_pair, is_edited=True)
         self._save_later(current_pair)
-        self._show_pair(current_pair, is_picking=True)
+        self._show_pair(current_pair)
 
         return True
 
@@ -311,31 +315,47 @@ class OklchDocker(krita.DockWidget):
 
         return current_pair is not None
 
-    def _show_pair(self, current_pair, is_picking=False):
-        """While picking, keep the chroma asked for."""
+    def _show_pair(self, current_pair):
         colors = {current_pair.base_slot: current_pair.base,
                   current_pair.relative_slot: self.link.result(current_pair.base)}
         lch = colors[self.active]
         self._show_other(oklab.oklch_to_srgb(colors[color.other_slot(self.active)]))
         self.sent_rgb = None
-        if self.active == current_pair.relative_slot:
-            self.wanted_chroma = self.link.asked(current_pair.base).chroma
-        elif lch != self.lch and not is_picking:
-            self.wanted_chroma = lch.chroma
+        is_base = self.active == current_pair.base_slot
+        self.wanted = (current_pair.wanted_base if is_base
+                       else self.link.asked(current_pair.base))
         if lch != self.lch:
             self._show_color(lch)
         self._refresh_rows()            # the base or the offset can change alone
 
     def _apply_link(self):
         """After an edit of the offset, the limits or the chroma keys."""
+        bounds = self.link.shared_limits()
+        has_new_bounds, self.bounds = bounds != self.bounds, bounds
         current_pair = self._pair()
         if current_pair:
+            if has_new_bounds:
+                self._bound_base(current_pair)
             self._push_relative(current_pair, is_edited=True)
             self._show_pair(current_pair)
         else:                           # the shared limits can change with the link off
+            if has_new_bounds and self._bounded_anew(self.wanted, self.lch):
+                self._pick(self.wanted)
             self._refresh_rows()
         self.swatch.update()
         self.save_timer.start(SAVE_DELAY)
+
+    def _bounded_anew(self, wanted, shown):
+        """The color as asked for within the limits, None if that is the one shown."""
+        kept = oklab.fitted(self.link.bounded(wanted))
+
+        return None if kept == oklab.fitted(shown) else kept
+
+    def _bound_base(self, current_pair):
+        kept = self._bounded_anew(current_pair.wanted_base, current_pair.base)
+        if kept:
+            current_pair.set_base(kept, current_pair.wanted_base)
+            self._push(current_pair, current_pair.base_slot, oklab.oklch_to_srgb(kept))
 
     def _save_later(self, current_pair):
         self.link.base_slot = current_pair.base_slot

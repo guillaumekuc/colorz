@@ -137,7 +137,7 @@ def chroma_keys(user):
     user.note("second maximum key")
     user.click(chroma, slider_spot(user, "C", 0.35))
     user.tip(user.swatch, WARNING_SPOT)
-    user.note("a pick past the keys")
+    user.note("a pick stops at the keys")
     user.hover(chroma, slider_spot(user, "C", 0.1))
     user.drag(chroma, [slider_spot(user, "C", 0.1), slider_spot(user, "C", 0.2)])
     user.note("key line dragged")
@@ -180,6 +180,43 @@ def chroma_keys(user):
     user.click(user.wheel, ring_spot(user, 180 + 29.2 - hue, 4), driver.CTRL)
     user.wait()
     user.note("key deleted with ctrl-click")
+
+
+def shared_limits(user):
+    """What is picked here stays inside, a color set elsewhere in Krita does not have to."""
+    lightness, chroma = user.sliders["L"], user.sliders["C"]
+    user.set_krita_colors("#c08040")
+    user.wait()
+    user.menu(chroma, slider_spot(user, "C", 0.15), "Set maximum key")
+    user.menu(lightness, slider_spot(user, "L", 0.5), "Set minimum")
+    user.note("the color is pulled inside new limits")
+    user.click(user.wheel, (user.wheel.width() // 2 + 60, user.wheel.height() // 2 + 10))
+    user.drag(lightness, [slider_spot(user, "L", 0.6), slider_spot(user, "L", 0.1)])
+    user.fields["L"].setValue(20.0)
+    user.note("picks and typed numbers stop at the limits")
+    user.set_krita_colors("#a01010")
+    user.wait()
+    user.note("a color set elsewhere is left outside")
+    user.tip(user.swatch, WARNING_SPOT)
+    user.note("with the warning")
+    user.click(user.sliders["h"], slider_spot(user, "h", 0.2))
+    user.note("the next pick is inside")
+    user.set_krita_colors("#a01010")
+    user.click(user.swatch, BACKGROUND_SPOT)
+    user.click(user.swatch, LINK_MARK)
+    user.wait()
+    user.note("linked to a base outside")
+    user.fields["h"].setValue(20.0)
+    user.note("an offset leaves the base outside")
+    user.drag(lightness, [slider_spot(user, "L", 0.5), slider_spot(user, "L", 0.55)])
+    user.note("a limit moved pulls the base in")
+    user.click(user.swatch, LINK_MARK)
+    user.menu(lightness, slider_spot(user, "L", 0.5), "Clear")
+    user.menu(chroma, slider_spot(user, "C", 0.5), "Delete all")
+    user.click(user.swatch, FOREGROUND_SPOT)
+    user.set_krita_colors("#c08040", "#30507a")
+    user.wait()
+    user.note("limits and keys cleared")
 
 
 def link(user):
@@ -274,7 +311,8 @@ def play(krita_application, create_docker):
     """The whole session, then a second start from the saved settings."""
     driver.hold_timers()
     user = driver.Driver(krita_application, create_docker())
-    for part in (pick, follow_krita, limits, chroma_keys, link, offset_popup):
+    for part in (pick, follow_krita, limits, chroma_keys, shared_limits, link,
+                 offset_popup):
         part(user)
         user.steps[-1]["step"] += " (end of %s)" % part.__name__
     other_user = driver.Driver(krita_application, create_docker())

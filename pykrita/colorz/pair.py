@@ -20,11 +20,16 @@ class Pair:
         self.base_slot = base_slot
         self.seen = seen
         self.pushed = None
-        self.base = oklab.srgb_to_oklch(seen[base_slot], hue_if_grey)
+        self.set_base(oklab.srgb_to_oklch(seen[base_slot], hue_if_grey))
 
     @property
     def relative_slot(self):
         return color.other_slot(self.base_slot)
+
+    def set_base(self, base, wanted=None):
+        """wanted is the base as asked for, before the shared limits and the gamut."""
+        self.base = base
+        self.wanted_base = wanted or base
 
     def read(self, now, link):
         """Take a new reading of Krita's colors. Returns the set of what happened."""
@@ -71,7 +76,7 @@ class Pair:
 
     def _reset(self, now, link):
         self.base_slot, self.seen = color.FOREGROUND, now
-        self.base = color.Lch(0.0, 0.0, self.base.hue)
+        self.set_base(color.Lch(0.0, 0.0, self.base.hue))
         link.reset_default()
 
     def _take_changes(self, now, link):
@@ -79,7 +84,7 @@ class Pair:
         changed_slots = self._changed_slots(now)
         relative_hue = link.result(self.base).hue
         if self.base_slot in changed_slots:
-            self.base = oklab.srgb_to_oklch(now[self.base_slot], self.base.hue)
+            self.set_base(oklab.srgb_to_oklch(now[self.base_slot], self.base.hue))
             events.add(BASE_CHANGED)
         if self.relative_slot in changed_slots:
             link.take(self.base, oklab.srgb_to_oklch(now[self.relative_slot], relative_hue))

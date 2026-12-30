@@ -25,7 +25,7 @@ class PassedLimit(typing.NamedTuple):
 
 class Link:
     """One for the whole app. The min/max of L and the chroma keys are shared by both colors,
-    linked or not: the relative color never passes them, any other color may
+    linked or not: no color picked here passes them, one set elsewhere in Krita may
     (passed_limits() tells). The min/max of h is for the relative color only."""
 
     def __init__(self):
@@ -39,15 +39,24 @@ class Link:
         self.limits = dict(limits.NO_LIMITS)
         self.keys = keys.Keys()
 
+    # Any color
+
+    def bounded(self, lch):
+        """Within the limits shared by both colors: L first, then the chroma keys."""
+        kept = lch._replace(lightness=self.limits[color.LIGHTNESS].clamped(lch.lightness))
+
+        return kept._replace(chroma=self.keys.limited_chroma(kept))
+
+    def shared_limits(self):
+        """All of them, to compare."""
+        return self.limits[color.LIGHTNESS], self.keys.state()
+
     # The relative color
 
     def limited(self, lch):
-        """Within the limits: L and h first, then the chroma keys at the hue it lands on."""
-        kept = lch._replace(
-            lightness=self.limits[color.LIGHTNESS].clamped(lch.lightness),
-            hue=limits.limited_hue(lch.hue, self.limits[color.HUE]))
-
-        return kept._replace(chroma=self.keys.limited_chroma(kept))
+        """Within all limits: h first, the chroma keys count at the hue it lands on."""
+        return self.bounded(lch._replace(
+            hue=limits.limited_hue(lch.hue, self.limits[color.HUE])))
 
     def asked(self, base):
         """The relative color within the limits; the chroma may be out of sRGB."""
