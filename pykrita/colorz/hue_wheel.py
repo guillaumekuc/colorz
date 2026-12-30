@@ -118,19 +118,31 @@ class HueWheel(QtWidgets.QWidget):
         return image
 
     def _shade_ruled_out(self, painter, geometry):
-        """Darken what the chroma keys rule out at this hue. A part of the chroma is the
-        same part of every row, so a limit is the triangle with its tip pulled in."""
+        """Darken what the lightness range and the chroma keys rule out at this hue, once
+        where both do."""
+        ruled_out = QtGui.QPainterPath()
+        for outline in (*self._ruled_out_lightness(geometry), *self._ruled_out_chroma(geometry)):
+            part = QtGui.QPainterPath()
+            part.addPolygon(QtGui.QPolygonF(outline))
+            part.closeSubpath()
+            ruled_out = ruled_out.united(part)
+        painter.fillPath(ruled_out, SHADE)
+
+    def _ruled_out_lightness(self, geometry):
+        return [geometry.band(ruled.minimum, ruled.maximum)
+                for ruled in self.picker.link.ruled_out(color.LIGHTNESS)]
+
+    def _ruled_out_chroma(self, geometry):
+        """A part of the chroma is the same part of every row, so a limit is the triangle
+        with its tip pulled in."""
         black, white, tip = geometry.black, geometry.white, geometry.tip
         parts = self.keys.parts(geometry.gamut.hue)
         grey = black + (white - black) * geometry.gamut.cusp_lightness
         outlines = {limits.MINIMUM: [black, white], limits.MAXIMUM: [black, tip, white]}
-        for end, outline in outlines.items():
-            if parts.end(end) == keys.NO_KEY.end(end):
-                continue
-            limit_tip = grey + (tip - grey) * parts.end(end)
-            painter.setPen(QtCore.Qt.NoPen)
-            painter.setBrush(SHADE)
-            painter.drawPolygon(QtGui.QPolygonF([*outline, limit_tip]))
+
+        return [[*outline, grey + (tip - grey) * parts.end(end)]
+                for end, outline in outlines.items()
+                if parts.end(end) != keys.NO_KEY.end(end)]
 
     def _draw_key_dot(self, painter, dot):
         """Max keys are full, min keys hollow, those of the current hue larger."""

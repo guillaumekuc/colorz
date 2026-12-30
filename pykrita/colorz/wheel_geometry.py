@@ -68,6 +68,13 @@ class WheelGeometry:
 
         return Row(grey_end, gamut_end)
 
+    def band(self, low, high):
+        """The outline of the triangle's part between two lightnesses."""
+        first, last = self.row(low), self.row(high)
+        corner = [self.tip] if low < self.gamut.cusp_lightness < high else []
+
+        return [first.grey_end, first.gamut_end, *corner, last.gamut_end, last.grey_end]
+
     def point_of(self, lch):
         edge_chroma = self.gamut.max_chroma(lch.lightness)
         share = min(1.0, lch.chroma / edge_chroma) if edge_chroma > 1e-6 else 0.0
