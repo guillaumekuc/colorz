@@ -61,8 +61,16 @@ Update: pull, then run the script again with Krita closed. An install under the 
 
 ## Develop
 - `Install-Colorz.ps1 -Link` (once, Krita closed): links the installed plugin to this folder instead of copying it, so a restart of Krita loads your changes. Running the script again keeps the link; `-Copy` goes back to a copy.
-- `pykrita/colorz/oklab.py`: conversions, gamut test, max chroma (binary search). Tests: `python -m unittest discover -s tests`.
-- `pykrita/colorz/relative.py`: the link's offset, limits and swap detection, no Krita import (tested too).
-- `pykrita/colorz/keys.py`: the chroma keys and the curves between them (tested too).
-- `pykrita/colorz/docker.py`: the docker.
+- Tests, nothing to install: `python -m unittest discover -s tests -t .`. They also run the style check (`python -m style`) and, on the PyQt5 of the Krita install (`KRITA_FOLDER` if it is not in `C:\Program Files\Krita (x64)`), a recorded session of the docker: `tests/panel/`. After a wanted change of what the docker shows: `python -m tests.panel.record > tests/panel/expected.json`.
+- `git config core.hooksPath hooks` (once): the tests run before each merge into `main`.
+
+| In `pykrita/colorz/` | |
+|---|---|
+| `color.py`, `oklab.py` | the color types; conversions, gamut test, max chroma |
+| `limits.py`, `keys.py`, `link.py`, `pair.py` | min and max; chroma keys and their curves; the link's offset; swap detection. No Krita or Qt |
+| `session.py`, `krita_colors.py` | what all windows share; Krita's two colors (Adapter) |
+| `painting.py`, `wheel_geometry.py` | hue colors and marks; where colors sit on the wheel |
+| `hue_wheel.py`, `sliders.py`, `fields.py`, `swatch.py` | the widgets (the sliders: Template Method) |
+| `docker.py` | the docker, between the widgets, the link and Krita (Mediator, Observer) |
+
 - OKLab: Björn Ottosson, [A perceptual color space for image processing](https://bottosson.github.io/posts/oklab/), 2020-12-23.
