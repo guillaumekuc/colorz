@@ -14,11 +14,13 @@ import math
 
 try:
     from . import oklab
+    from .keys import Keys
 except ImportError:         # tests import this file on its own
     import oklab
+    from keys import Keys
 
 NEAR = 1.5 / 255            # two readings of the same color
-NO_LIMITS = {"L": (0.0, 1.0), "C": (0.0, oklab.C_MAX), "h": (0.0, 360.0)}
+NO_LIMITS = {"L": (0.0, 1.0), "h": (0.0, 360.0)}     # C has keys instead, see keys.py
 NO_BASE = 1e-3              # an L or C of the base too small to scale from
 MAX_FACTOR = 10.0
 SAME_HUE = 0.5              # degrees
@@ -52,9 +54,9 @@ def limit_hue(h, lo, hi):
 
 
 class Link:
-    """The offset and the limits: one for the whole app. The min/max of L and C are shared
-    by both colors, linked or not: the relative color never passes them, any other color
-    may (outside_range() tells). Those of h are for the relative color only."""
+    """The offset and the limits: one for the whole app. The min/max of L and the chroma
+    keys are shared by both colors, linked or not: the relative color never passes them, any
+    other color may (outside_range() tells). The min/max of h is for the relative color only."""
 
     def __init__(self):
         self.on = False
@@ -64,12 +66,15 @@ class Link:
         self.scaled = frozenset()           # channels ("L", "C") whose offset is a factor
         self.aimed = False                  # the hue shifts toward the target, not by an offset
         self.target = None                  # that hue, kept while not aimed; None: never set
-        self.limits = dict(NO_LIMITS)       # min/max, per channel
+        self.limits = dict(NO_LIMITS)       # min/max of L and h
+        self.keys = Keys()                  # min/max of C, per hue
 
     def limited(self, lch):
+        """Within the limits: L and h first, then the chroma keys at the hue it lands on."""
         L, C, h = lch
-        (l0, l1), (c0, c1) = self.limits["L"], self.limits["C"]
-        return (min(l1, max(l0, L)), min(c1, max(c0, C)), limit_hue(h, *self.limits["h"]))
+        l0, l1 = self.limits["L"]
+        L, h = min(l1, max(l0, L)), limit_hue(h, *self.limits["h"])
+        return L, self.keys.limited(L, C, h), h
 
     def _applied(self, base):
         """The base with the offset or factor of each channel, before the limits."""
@@ -182,9 +187,9 @@ class Link:
         self.offset = self.offset[:i] + (delta,) + self.offset[i + 1:]
 
     def set_limit(self, kind, end, value):
-        """Set the min (end 0) or max (end 1) of one channel. The offset is untouched, so
-        the color comes back when the limit goes. L and C: a min above the max moves the
-        max with it, and the reverse; hue limits may cross 0."""
+        """Set the min (end 0) or max (end 1) of L or h. The offset is untouched, so the
+        color comes back when the limit goes. L: a min above the max moves the max with it,
+        and the reverse; hue limits may cross 0."""
         limits = list(self.limits[kind])
         limits[end] = value
         if kind != "h" and limits[0] > limits[1]:
@@ -194,9 +199,8 @@ class Link:
     def end_beside(self, kind, value, color):
         """Which limit a value stands for, seen from the color: the min (0) below it, the
         max (1) above. When the hue limits cross 0, by the shorter way around."""
-        lo, hi = self.limits[kind]
         gap = value - color
-        if kind == "h" and lo > hi:
+        if kind == "h" and self.limits["h"][0] > self.limits["h"][1]:
             gap = wrap(gap)
         return 0 if gap < 0 else 1
 
@@ -204,7 +208,7 @@ class Link:
         self.limits[kind] = NO_LIMITS[kind]
 
     def outside(self, kind):
-        """The ranges of a channel its limits rule out, as (from, to) pairs."""
+        """The ranges of L or h its limits rule out, as (from, to) pairs."""
         lo, hi = self.limits[kind]
         first, last = NO_LIMITS[kind]
         if kind == "h" and lo > hi:         # the allowed arc crosses 0
@@ -214,15 +218,14 @@ class Link:
     def outside_range(self, lch):
         """Which of L and C pass the shared min or max: (channel, value, limit, end) each,
         end 0 for the min and 1 for the max. Not by less than two readings of one color
-        differ, nor for a chroma below the min that sRGB cannot raise."""
+        differ."""
         L, C, h = lch
+        lo, hi = self.limits["L"]
         out = []
-        for i, kind in enumerate("LC"):
-            lo, hi = self.limits[kind]
-            limit = min(hi, max(lo, lch[i]))
+        for kind, value, limit in (("L", L, min(hi, max(lo, L))), ("C", C, self.keys.limited(L, C, h))):
             kept = (limit, C, h) if kind == "L" else (L, limit, h)
-            if limit != lch[i] and not near(_fitted(*kept), _fitted(L, C, h)):
-                out.append((kind, lch[i], limit, 0 if lch[i] < limit else 1))
+            if limit != value and not near(_fitted(*kept), _fitted(L, C, h)):
+                out.append((kind, value, limit, 0 if value < limit else 1))
         return out
 
     def start(self, base, relative, base_slot):
@@ -244,7 +247,7 @@ class Link:
         return json.dumps({"on": self.on, "base": self.base_slot, "start": self.start_slot,
                            "offset": self.offset, "scaled": sorted(self.scaled),
                            "aimed": self.aimed, "target": self.target,
-                           "limits": self.limits})
+                           "limits": self.limits, "keys": self.keys.dump()})
 
     @classmethod
     def loads(cls, text):
@@ -253,7 +256,7 @@ class Link:
         try:
             d = json.loads(text)
             offset = tuple(float(v) for v in d["offset"])
-            limits = {k: (float(d["limits"][k][0]), float(d["limits"][k][1])) for k in "LCh"}
+            limits = {k: (float(d["limits"][k][0]), float(d["limits"][k][1])) for k in "Lh"}
             start = d.get("start", "fg")    # these four: not in links saved by older versions
             scaled = frozenset(d.get("scaled", ()))
             target = d.get("target")
@@ -265,6 +268,7 @@ class Link:
             link.offset, link.scaled, link.limits = offset, scaled, limits
             link.target, link.aimed = target, bool(d.get("aimed")) and target is not None
             link.base_slot, link.start_slot, link.on = d["base"], start, bool(d["on"])
+            link.keys = Keys.load(d.get("keys"))    # not in older links, whose C min/max is dropped
         except (ValueError, KeyError, TypeError, IndexError):
             pass
         return link
