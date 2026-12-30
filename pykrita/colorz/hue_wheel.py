@@ -9,7 +9,9 @@ from . import color, keys, limits, oklab, painting, wheel_geometry
 
 TRIANGLE_COLUMNS = 80   # rendered width of the triangle, scaled up smoothly
 DOT_RADIUS = 3.5
+CURRENT_DOT_RADIUS = 5.0     # of the keys at the current hue: the C slider edits those
 DOT_GRAB = DOT_RADIUS + 3
+CLICK_SLACK = 3         # pixels a press on a dot may move and still be a click
 END_NAMES = {limits.MINIMUM: "Min", limits.MAXIMUM: "Max"}
 SHADE = QtGui.QColor(0, 0, 0, 150)
 
@@ -43,6 +45,7 @@ class HueWheel(QtWidgets.QWidget):
         self.held = {}                  # {channel: its value} kept during a triangle drag
         self.setToolTip("Drag in the triangle with Shift to keep the lightness, "
                         "with Ctrl to keep the chroma.")
+        self.setMouseTracking(True)
         self.setMinimumSize(150, 150)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
 
@@ -129,17 +132,18 @@ class HueWheel(QtWidgets.QWidget):
             painter.setBrush(SHADE)
             painter.drawPolygon(QtGui.QPolygonF([*outline, limit_tip]))
 
-    @staticmethod
-    def _draw_key_dot(painter, dot):
-        """Max keys are full, min keys hollow."""
+    def _draw_key_dot(self, painter, dot):
+        """Max keys are full, min keys hollow, those of the current hue larger."""
+        is_current = self.keys.find(dot.end, self.picker.lch.hue) == dot.index
+        radius = CURRENT_DOT_RADIUS if is_current else DOT_RADIUS
         is_hollow = dot.end == limits.MINIMUM
         light_pen = QtGui.QPen(painting.LIGHT_DOT, 1.5)
         painter.setBrush(QtCore.Qt.NoBrush)
         painter.setPen(QtGui.QPen(painting.DARK, 3.5 if is_hollow else 2))
-        painter.drawEllipse(dot.center, DOT_RADIUS, DOT_RADIUS)
+        painter.drawEllipse(dot.center, radius, radius)
         painter.setPen(light_pen if is_hollow else QtCore.Qt.NoPen)
         painter.setBrush(QtCore.Qt.NoBrush if is_hollow else painting.LIGHT_DOT)
-        painter.drawEllipse(dot.center, DOT_RADIUS, DOT_RADIUS)
+        painter.drawEllipse(dot.center, radius, radius)
 
     # Chroma keys
 
@@ -174,7 +178,8 @@ class HueWheel(QtWidgets.QWidget):
 
         QtWidgets.QToolTip.showText(
             event.globalPos(),
-            self._key_text(dot) + "\nDrag to change its hue. Right-click: %, delete.",
+            self._key_text(dot) + "\nClick to go to its hue, then set its % on the C slider.\n"
+            "Drag to change its hue. Ctrl-click to delete. Right-click: menu.",
             self)
 
         return True
@@ -208,8 +213,8 @@ class HueWheel(QtWidgets.QWidget):
             return
 
         dot = self._dot_at(event.pos())
-        if dot:                         # it moves with the first move, not on the press
-            self.drag = functools.partial(self._drag_key, dot)
+        if dot:
+            self.drag = self._pressed_key(dot, event)
             return
 
         geometry = self._geometry()
@@ -219,18 +224,48 @@ class HueWheel(QtWidgets.QWidget):
         self.drag(event)
 
     def mouseMoveEvent(self, event):
-        if event.buttons() & QtCore.Qt.LeftButton and self.drag:
-            self.drag(event)
+        if event.buttons() & QtCore.Qt.LeftButton:
+            if self.drag:
+                self.drag(event)
+            return
+
+        self.setCursor(QtCore.Qt.PointingHandCursor if self._dot_at(event.pos())
+                       else QtCore.Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, _event):
         self.drag = None
 
+    def _pressed_key(self, dot, event):
+        """Ctrl deletes the key, as on a point of Photoshop's curves. Else its hue becomes the
+        current one, so the C slider edits this key. Returns what the next moves do."""
+        if event.modifiers() & QtCore.Qt.ControlModifier:
+            self.keys.remove(dot.end, dot.index)
+            self.keyed.emit()
+            return None
+
+        self._pick_hue(self.keys.sets[dot.end][dot.index].hue)
+
+        return functools.partial(self._start_key_drag, dot, event.pos())
+
+    def _start_key_drag(self, dot, pressed, event):
+        """The key keeps its exact hue until the mouse has clearly moved."""
+        if (event.pos() - pressed).manhattanLength() > CLICK_SLACK:
+            self.drag = functools.partial(self._drag_key, dot)
+            self.drag(event)
+
     def _drag_key(self, dot, event):
-        self.keys.set_hue(dot.end, dot.index, self._geometry().hue_at(event.pos()))
+        """The current hue goes along: the triangle shows what the key allows there."""
+        hue = self._geometry().hue_at(event.pos())
+        self.keys.set_hue(dot.end, dot.index, hue)
         self.keyed.emit()
+        self._pick_hue(hue)
 
     def _drag_ring(self, event):
-        self.picked.emit(self.picker.lch._replace(hue=self._geometry().hue_at(event.pos())))
+        self._pick_hue(self._geometry().hue_at(event.pos()))
+
+    def _pick_hue(self, hue):
+        if hue != self.picker.lch.hue:
+            self.picked.emit(self.picker.lch._replace(hue=hue))
 
     def _drag_triangle(self, event):
         geometry, point = self._geometry(), QtCore.QPointF(event.pos())
