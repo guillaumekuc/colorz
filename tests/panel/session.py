@@ -93,6 +93,10 @@ def limits(user):
     user.note("maximum lightness")
     user.hover(lightness, slider_spot(user, "L", 0.45))
     user.note("over a limit")
+    beside, middle = slider_spot(user, "L", 0.45)
+    for gap in (-6, -4, 4, 6):
+        user.hover(lightness, (beside + gap, middle))
+        user.note("%d pixels beside a limit" % gap)
     user.hover(lightness, slider_spot(user, "L", 0.1))
     user.tip(user.swatch, WARNING_SPOT)
     user.tip(user.swatch, BACKGROUND_SPOT)
@@ -195,6 +199,10 @@ def link(user):
     user.fields["h"].setValue(-25.0)
     user.wait()
     user.note("target dragged, shifted away")
+    for time in ("once", "again"):
+        user.set_krita_colors(foreground="#ff00ff")
+        user.wait()
+        user.note("a color the link cannot give is set back " + time)
 
 
 def offset_popup(user):

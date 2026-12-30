@@ -29,9 +29,8 @@ def digest(text_or_bytes):
 
 
 def is_painted_by_plugin(widget):
-    widget_type = type(widget)
-
-    return "paintEvent" in vars(widget_type) and widget_type.__module__.startswith("colorz")
+    return any("paintEvent" in vars(ancestor) and ancestor.__module__.startswith("colorz")
+               for ancestor in type(widget).__mro__)
 
 
 def by_position(widget):
