@@ -19,6 +19,8 @@ Colors are sRGB: Krita converts them to the image's color space. Pure Python, no
 
 ![](docs/link.png)
 
+![The main color changes, the linked shadow color follows](docs/link.gif)
+
 Click the rings in the swatch's corner (off by default). The active color (outlined) becomes the relative color, an offset from the other one, its base. For a shadow that follows the lit color: click the shadow, then the rings.
 
 - **Follow:** change the base and the relative color follows; change the relative color and its offset is stored. `X` swaps the roles with the colors, `D` gives a black base and a white relative color. One offset for all documents, kept between sessions.
@@ -36,6 +38,8 @@ Click a label to change how its channel follows the base:
 - **Min and max:** the relative color never leaves the shared L range and chroma keys, whatever the offset asks (e.g. a lightness floor for bounced light). It also has a hue range of its own, set the same way on the h slider; turning the link on clears that one.
 
 ## Chroma keys: how strong each hue may get
+
+![Greens kept low, blues left free: the linked color never passes the limit of its hue](docs/keys.gif)
 
 Decide once, e.g. reds at 35%, greens and purples at 20%, blues untouched (a 100% key), then pick freely. The hues between two keys blend from one to the other; a single key counts for every hue. Shared by both colors like the L range: a pick may pass them, with the warning sign, the relative color never does.
 
