@@ -8,10 +8,10 @@ A Krita docker that picks colors in OKLCH, which Krita's own selectors do not of
 - **Triangle:** points right, as Photoshop's wheel: the hue's most chromatic color at the right tip, white top-left, black bottom-left. Lightness is linear across it; chroma runs from the grey edge to the gamut edge, stretched per row so every in-gamut color of the hue fits. So the triangle is not to scale in chroma: equal distances are equal fractions of the gamut, not equal C. Hold Shift while dragging to keep the lightness: only chroma changes. Hold Ctrl to keep the chroma: only lightness changes, as far as sRGB holds that chroma.
 - **Sliders:** L, C, h, one row each, with the value on the right (type to set it). L and C are drawn at the current other values (C ends at the gamut maximum); h is fixed, so the hue stays readable at low chroma. Drag h past an end and it goes on from the other one.
 - **Swatch:** foreground and background. Click one to edit it with the picker: it comes to the front, outlined. Nothing is swapped: Krita still paints with the foreground.
-- **Min and max:** Shift-drag the L slider to set a minimum (left of the color) or a maximum (right of it), or right-click it. One range for both colors, linked or not, kept between sessions; what it rules out is darkened on the slider. You can still pick outside it: a warning sign then shows in the swatch's lower corner, hover it to see which color and value. Drag a limit's line to move it, to the slider's end to remove it.
+- **Min and max:** Shift-drag the L slider to set a minimum (left of the color) or a maximum (right of it), or right-click it. One range for both colors, linked or not, kept between sessions; what it rules out is darkened on the slider. Picks stop at it, and moving a limit takes the color you edit along. Only a color set elsewhere in Krita (color sampler, other selectors) can be outside: a warning sign then shows in the swatch's lower corner, hover it to see which color and value. Drag a limit's line to move it, to the slider's end to remove it.
 - **Chroma keys:** the same on the C slider sets a min or max *for the current hue*, in % of the chroma sRGB holds there. See below.
 - **Link:** one color defined from the other, e.g. a shadow that follows the lit color. See below.
-- **Sync:** picks set the active one of Krita's foreground and background colors. A color set elsewhere (other selectors, color sampler) is read back about 4 times a second; greys keep the last hue. Moving L or h keeps the chroma you asked for when the gamut allows it again.
+- **Sync:** picks set the active one of Krita's foreground and background colors. A color set elsewhere (other selectors, color sampler) is read back about 4 times a second; greys keep the last hue. Moving L or h keeps the chroma you asked for when the gamut and the chroma keys allow it again.
 
 Colors are sRGB: Krita converts them to the image's color space. Pure Python, no numpy (Krita ships none).
 
@@ -39,9 +39,9 @@ Click a label to change how its channel follows the base:
 
 ## Chroma keys: how strong each hue may get
 
-![Reds at 35%, greens and purples at 20%, blues free: the linked color stays inside the mask, also drawn on the hue circle](docs/keys.gif)
+![Reds at 35%, greens and purples at 20%, blues free: both colors stay inside the mask, also drawn on the hue circle](docs/keys.gif)
 
-Decide once, e.g. reds at 35%, greens and purples at 20%, blues untouched (a 100% key), then pick freely. The hues between two keys blend from one to the other; a single key counts for every hue. Shared by both colors like the L range: a pick may pass them, with the warning sign, the relative color never does.
+Decide once, e.g. reds at 35%, greens and purples at 20%, blues untouched (a 100% key), then pick freely. The hues between two keys blend from one to the other; a single key counts for every hue. Shared by both colors like the L range: no pick passes them, only a color set elsewhere in Krita can, with the warning sign.
 
 - **Set:** Shift-drag the C slider, or right-click it. Dragging a limit's line moves this hue's key, or adds one.
 - **Ring:** max keys are full dots outside it, min keys hollow dots inside.

@@ -40,6 +40,16 @@ class PairTest(unittest.TestCase):
         self.assertEqual(self.link.offset, self.offset)
         self.assertAlmostEqual(self.pair.base.lightness, oklab.srgb_to_oklch(PICK).lightness)
 
+    def test_a_new_reading_replaces_the_base_as_asked_for(self):
+        wanted = self.pair.base._replace(chroma=0.3)
+        self.pair.set_base(self.pair.base, wanted)
+        self.read(self.shadow, self.lit)
+        self.assertEqual(self.pair.wanted_base, wanted)     # a swap keeps it
+
+        self.read(self.shadow, PICK)
+
+        self.assertEqual(self.pair.wanted_base, self.pair.base)
+
     def test_relative_changed(self):
         base = self.pair.base
 

@@ -134,6 +134,16 @@ class LimitsTest(LinkCase):
         self.assertEqual(self.link.passed_limits(color.Lch(0.4, 0.0, 60.0)),
                          [(CHROMA, 0.0, 0.2 * dim_chroma, MINIMUM)])
 
+    def test_bounded_keeps_any_color_inside_but_for_its_hue(self):
+        self.link.limits.update({LIGHTNESS: limits.Limits(0.2, 0.6),
+                                 HUE: limits.Limits(100.0, 200.0)})
+        self.link.keys.set_at(MAXIMUM, 60.0, 0.5)
+
+        kept = self.link.bounded(color.Lch(0.75, 0.3, 60.0))
+
+        self.assertEqual(kept, (0.6, 0.5 * oklab.max_chroma(0.6, 60.0), 60.0))
+        self.assertEqual(self.link.passed_limits(kept), [])
+
     def test_passed_limits_leaves_rounding(self):
         held_chroma = oklab.max_chroma(LIT.lightness, 60.0)
         self.link.limits[LIGHTNESS] = limits.Limits(0.0, 0.75)
