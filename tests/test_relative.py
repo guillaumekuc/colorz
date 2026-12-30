@@ -6,6 +6,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pykrita", "colorz"))
 import oklab  # noqa: E402
 import relative  # noqa: E402
+from keys import MAX, MIN  # noqa: E402
 from relative import BLACK, WHITE, Link, Pair  # noqa: E402
 
 LIT = (0.75, 0.10, 60.0)
@@ -236,7 +237,7 @@ class LinkTest(unittest.TestCase):
 
     def test_outside(self):
         link = Link()
-        for kind in "LCh":
+        for kind in "Lh":
             self.assertEqual(link.outside(kind), [])
         link.set_limit("L", 0, 0.2)
         self.assertEqual(link.outside("L"), [(0.0, 0.2)])
@@ -260,20 +261,34 @@ class LinkTest(unittest.TestCase):
     def test_outside_range(self):
         link = Link()
         self.assertEqual(link.outside_range(LIT), [])
-        link.limits.update(L=(0.2, 0.6), C=(0.02, 0.05), h=(100.0, 200.0))
-        self.assertEqual(link.outside_range((0.4, 0.03, 60.0)), [])     # h is not shared
-        self.assertEqual(link.outside_range(LIT), [("L", 0.75, 0.6, 1), ("C", 0.10, 0.05, 1)])
-        self.assertEqual(link.outside_range((0.1, 0.03, 60.0)), [("L", 0.1, 0.2, 0)])
-        self.assertEqual(link.outside_range((0.4, 0.0, 60.0)), [("C", 0.0, 0.02, 0)])
+        link.limits.update(L=(0.2, 0.6), h=(100.0, 200.0))
+        link.keys.set_at(MIN, 60.0, 0.2)
+        link.keys.set_at(MAX, 60.0, 0.5)
+        lit, dim = oklab.max_chroma(LIT[0], 60.0), oklab.max_chroma(0.4, 60.0)
+        self.assertEqual(link.outside_range((0.4, 0.3 * dim, 60.0)), [])    # h is not shared
+        self.assertEqual(link.outside_range(LIT), [("L", 0.75, 0.6, 1), ("C", 0.10, 0.5 * lit, 1)])
+        self.assertEqual(link.outside_range((0.4, 0.0, 60.0)), [("C", 0.0, 0.2 * dim, 0)])
 
-    def test_outside_range_leaves_rounding_and_the_gamut(self):
+    def test_outside_range_leaves_rounding(self):
         link = Link()
-        link.limits.update(L=(0.0, 0.75), C=(0.1, 0.4))
+        link.limits["L"] = (0.0, 0.75)
+        link.keys.set_at(MIN, 60.0, LIT[1] / oklab.max_chroma(LIT[0], 60.0))
         read = oklab.srgb_to_oklch(*rgb8(LIT))  # on both limits, read back from Krita
         self.assertEqual(link.outside_range(read), [])
-        L, h = 0.97, 29.0                       # sRGB holds less than the min here
-        link.clear_limits("L")
-        self.assertEqual(link.outside_range((L, oklab.max_chroma(L, h), h)), [])
+
+    def test_keys_hold_the_relative_color_at_the_hue_it_lands_on(self):
+        link = Link()
+        link.offset = (0.0, 0.05, 100.0)
+        link.keys.sets[MAX].extend([(60.0, 0.1), (160.0, 0.5)])
+        L, C, h = link.result(LIT)
+        self.assertAlmostEqual(C, 0.5 * oklab.max_chroma(L, 160.0))
+        link.take_channel(LIT, "h", 60.0)       # through a low key and back: as strong as before
+        self.assertAlmostEqual(link.result(LIT)[1], 0.1 * oklab.max_chroma(L, 60.0))
+        link.take_channel(LIT, "h", 160.0)
+        self.assertAlmostEqual(link.result(LIT)[1], C)
+        self.assertEqual(link.offset[1], 0.05)
+        link.keys.clear()
+        self.assertAlmostEqual(link.result(LIT)[1], min(0.15, oklab.max_chroma(L, 160.0)))
 
     def test_start_from_either_slot(self):
         dark = (0.5, 0.05, 90.0)
@@ -289,6 +304,7 @@ class LinkTest(unittest.TestCase):
                           '"limits": {"L": [0, 1], "C": [0, 0.4], "h": [0, 360]}}')
         self.assertEqual((link.on, link.base_slot, link.start_slot), (True, "bg", "fg"))
         self.assertEqual((link.aimed, link.target), (False, None))
+        self.assertFalse(link.keys)             # nor chroma keys: its C min/max is dropped
 
     def test_save_and_load(self):
         link = Link()
@@ -297,7 +313,9 @@ class LinkTest(unittest.TestCase):
         link.limits["L"] = (0.1, 0.9)
         link.set_scaled(LIT, "C", True)
         link.set_target(LIT, 250.0)
+        link.keys.set_at(MAX, 250.0, 0.4)
         back = Link.loads(link.dumps())
+        self.assertEqual(back.keys.state(), link.keys.state())
         self.assertEqual((back.aimed, back.target), (True, 250.0))
         self.assertEqual(back.scaled, frozenset("C"))
         self.assertEqual((back.on, back.base_slot, back.start_slot, back.offset, back.limits),

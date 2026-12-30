@@ -26,6 +26,10 @@
   pick may pass them, and a warning sign then shows in the swatch's lower corner. The
   relative color never does, whatever the offset asks. Those of h are the relative
   color's only.
+- Chroma keys: the min and max of C are set per hue, in % of what sRGB holds, and blend from
+  one key to the next (keys.py). Dots around the ring: max keys outside, full; min keys
+  inside, hollow. Drag one to change its hue, right-click it for its %, to delete it or to
+  choose the curve between keys. The triangle darkens what they rule out at its hue.
 Picks go to the active one of Krita's two colors; a color set elsewhere is
 read back about 4 times a second. Colors are sRGB (Krita converts them to the
 image's color space).
@@ -38,9 +42,9 @@ from PyQt5.QtGui import (QColor, QImage, QPainter, QPainterPath, QPen,
                          QConicalGradient, QPolygonF)
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QDoubleSpinBox,
                              QLabel, QSizePolicy, QAbstractSpinBox, QGridLayout, QMenu,
-                             QToolTip)
+                             QToolTip, QInputDialog)
 
-from . import oklab, relative
+from . import keys, oklab, relative
 
 HUE_AT_LEFT = 29.2      # OKLCH hue of sRGB red: placed at 9 o'clock
 RING_STEP = 5           # degrees between ring color stops
@@ -48,6 +52,9 @@ TABLE_N = 128           # lightness samples of the gamut edge for one hue
 TRI_RES = 80            # rendered width of the triangle, scaled up smoothly
 SLIDER_RES = 48         # rendered samples of a slider gradient
 POLL_MS = 250
+KEY_R = 3.5             # radius of a chroma key's dot
+KEY_ROOM = 10           # between the ring and the widget's edge or the triangle, for the dots
+KEY_CURVES = {"round": "Round", "1": "Smooth", "2": "Low for longer", "3": "Low for longest"}
 SAVE_MS = 500           # wait after the last change of the link before saving it
 
 _link = None            # relative.Link, shared by the dockers of all windows
@@ -122,6 +129,7 @@ def _marker_arrows(p, x, height):
 
 class HueTriangle(QWidget):
     picked = pyqtSignal(float, float, float)   # L, C, h
+    keyed = pyqtSignal()                       # a chroma key was changed here
 
     def __init__(self, picker):
         super().__init__()
@@ -133,6 +141,7 @@ class HueTriangle(QWidget):
         self.image_key = None
         self.mode = None
         self.held = None          # ("L" or "C", its value) kept during a triangle drag
+        self.key = None           # the chroma key being dragged: (end, index)
         self.setToolTip("Drag in the triangle with Shift to keep the lightness, with Ctrl to keep the chroma.")
         self.setMinimumSize(150, 150)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -155,9 +164,10 @@ class HueTriangle(QWidget):
     # --- geometry -----------------------------------------------------------
     def _geometry(self):
         cx, cy = self.width() / 2, self.height() / 2
-        R = min(cx, cy) - 2
+        room = KEY_ROOM if shared_link().keys else 0    # the ring gives way to the dots
+        R = min(cx, cy) - 2 - room
         T = max(10.0, R * 0.14)
-        r = R - T - 4
+        r = R - T - max(4, room)
         # Points right, as Photoshop's wheel: cusp right, white top-left, black bottom-left.
         K = QPointF(cx - r / 2, cy + r * math.cos(math.pi / 6))
         W = QPointF(cx - r / 2, cy - r * math.cos(math.pi / 6))
@@ -261,13 +271,104 @@ class HueTriangle(QWidget):
         p.save()
         p.setClipPath(tri)
         p.drawImage(QRectF(left, top, right - left, bottom - top), self.image)
+        self._draw_ruled_out(p, h)
         p.restore()
+        self._draw_keys(p)
 
         # Markers.
         a = math.radians(180 + HUE_AT_LEFT - h)
         d = QPointF(math.cos(a), -math.sin(a))
         _marker_line(p, center + d * (R - T - 1), center + d * (R + 1))
         _marker_ring(p, self.to_point(L, C), 5)
+
+    def _draw_ruled_out(self, p, h):
+        """Darken what the chroma keys rule out at this hue. A part of the chroma is the
+        same part of every row, so a limit is the triangle with its tip pulled in."""
+        _c, _R, _T, K, W, Cu = self._geometry()
+        low, high = shared_link().keys.parts(h)
+        G = K + (W - K) * self.Lc
+        for part, nothing, rest in ((low, 0.0, [K, W]), (high, 1.0, [K, Cu, W])):
+            if part == nothing:                 # rules nothing out
+                continue
+            tip = G + (Cu - G) * part
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 150))
+            p.drawPolygon(QPolygonF(rest + [tip]))
+            p.setPen(QPen(QColor(255, 255, 255, 150), 1))
+            p.drawPolyline(QPolygonF([K, tip, W]))
+
+    # --- chroma keys --------------------------------------------------------
+    def _key_dots(self):
+        """(end, index, center) of each key's dot: max keys outside the ring, min inside."""
+        center, R, T, _K, _W, _Cu = self._geometry()
+        for end, radius in ((keys.MIN, R - T - KEY_ROOM / 2), (keys.MAX, R + KEY_ROOM / 2 + 1)):
+            for i, (h, _part) in enumerate(shared_link().keys.sets[end]):
+                a = math.radians(180 + HUE_AT_LEFT - h)
+                yield end, i, center + QPointF(math.cos(a), -math.sin(a)) * radius
+
+    def _draw_keys(self, p):
+        for end, _i, dot in self._key_dots():
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(0, 0, 0, 200), 3.5 if end == keys.MIN else 2))
+            p.drawEllipse(dot, KEY_R, KEY_R)
+            p.setPen(QPen(QColor(255, 255, 255, 240), 1.5) if end == keys.MIN else Qt.NoPen)
+            p.setBrush(Qt.NoBrush if end == keys.MIN else QColor(255, 255, 255, 240))
+            p.drawEllipse(dot, KEY_R, KEY_R)
+
+    def _key_at(self, pos):
+        """The key whose dot is under pos: (end, index) or None."""
+        near = [(math.hypot(pos.x() - dot.x(), pos.y() - dot.y()), (end, i))
+                for end, i, dot in self._key_dots()]
+        gap, key = min(near, default=(0.0, None))
+        return key if gap <= KEY_R + 3 else None
+
+    @staticmethod
+    def _key_text(key):
+        end, i = key
+        h, part = shared_link().keys.sets[end][i]
+        return "%s chroma %.0f%% at %.0f\u00b0" % (("Min", "Max")[end], part * 100, h)
+
+    def event(self, e):
+        if e.type() == QEvent.ToolTip:
+            key = self._key_at(e.pos())
+            if key:
+                QToolTip.showText(e.globalPos(), self._key_text(key)
+                                  + "\nDrag to change its hue. Right-click: %, delete, curve.", self)
+                return True
+        return super().event(e)
+
+    def contextMenuEvent(self, e):
+        key = self._key_at(e.pos())
+        if not key:
+            return
+        end, i = key
+        chroma = shared_link().keys
+        menu = QMenu(self)
+        value = menu.addAction(self._key_text(key) + "...")
+        delete = menu.addAction("Delete")
+        menu.addSeparator()
+        between = menu.addMenu("Between keys")
+        curves = {}
+        for curve in keys.CURVES:
+            action = between.addAction(KEY_CURVES[curve])
+            action.setCheckable(True)
+            action.setChecked(curve == chroma.curve)
+            curves[action] = curve
+        chosen = menu.exec_(e.globalPos())
+        if chosen is None:
+            return
+        if chosen is value:
+            part, ok = QInputDialog.getDouble(self, "Colorz", "%s chroma, in %% of what sRGB holds"
+                                              % ("Min", "Max")[end],
+                                              chroma.sets[end][i][1] * 100, 0.0, 100.0, 1)
+            if not ok:
+                return
+            chroma.set_part(end, i, part / 100)
+        elif chosen is delete:
+            chroma.remove(end, i)
+        else:
+            chroma.curve = curves[chosen]
+        self.keyed.emit()
 
     # --- mouse --------------------------------------------------------------
     def _hue_at(self, pos, center):
@@ -284,6 +385,10 @@ class HueTriangle(QWidget):
     def _handle(self, pos, keep):
         center, R, T, K, W, Cu = self._geometry()
         L, C, h = self.picker.lch
+        if self.mode == "key":
+            shared_link().keys.set_hue(*self.key, self._hue_at(pos, center))
+            self.keyed.emit()
+            return
         if self.mode == "ring":
             self.picked.emit(L, C, self._hue_at(pos, center))
             return
@@ -302,6 +407,10 @@ class HueTriangle(QWidget):
 
     def mousePressEvent(self, e):
         if e.button() != Qt.LeftButton:
+            return
+        self.key = self._key_at(e.pos())
+        if self.key:                        # it moves with the first move, not on the press
+            self.mode = "key"
             return
         center, R, T, _K, _W, _Cu = self._geometry()
         dist = math.hypot(e.pos().x() - center.x(), e.pos().y() - center.y())
@@ -336,6 +445,11 @@ class LchSlider(QWidget):
         self.setCursor(Qt.PointingHandCursor)
         who = ("Linked color: " if kind == "h" else
                "Range shared by both colors; only the linked color is kept inside it.\n")
+        if kind == "C":
+            self.setToolTip(who + "Shift-drag left of the color sets a minimum key at this hue, right of it a\n"
+                            "maximum, in % of what sRGB holds. The hues between keys blend.\n"
+                            "Drag a limit's line to move this hue's key, or add one. Right-click: menu.")
+            return
         self.setToolTip(who + "Shift-drag left of the color sets a minimum, right of it a maximum.\n"
                         "Drag a limit's line to move it, to the slider's end to remove it. Right-click: menu."
                         + ("\nWith \u00bbh, drag the ring to set the hue to shift toward." if kind == "h" else ""))
@@ -397,6 +511,9 @@ class LchSlider(QWidget):
 
     def _draw_limits(self, p):
         """Darken what the min and max rule out, with a line at each limit."""
+        if self.kind == "C":
+            self._draw_key_limits(p)
+            return
         first, last = relative.NO_LIMITS[self.kind]
         for a, b in shared_link().outside(self.kind):
             left, right = self._x(a), self._x(b) if b < last else self.width()
@@ -406,8 +523,59 @@ class LchSlider(QWidget):
                 if first < v < last:
                     p.drawLine(QPointF(x, 0), QPointF(x, self.height()))
 
+    def _holds(self):
+        """The chroma sRGB holds at this lightness and hue: 100% of a key."""
+        L, _C, h = self.picker.lch
+        return oklab.max_chroma(L, h)
+
+    def _key_lines(self):
+        """The (end, chroma) of the min and max that rule something out at this hue."""
+        parts, holds = shared_link().keys.parts(self.picker.lch[2]), self._holds()
+        return [(end, part * holds) for end, part in enumerate(parts)
+                if part != keys.NO_KEY[end]]
+
+    def _draw_key_limits(self, p):
+        for end, value in self._key_lines():
+            x, edge = self._x(value), self._x(self._holds() if end else 0.0)
+            p.fillRect(QRectF(min(x, edge), 0, abs(edge - x), self.height()), QColor(0, 0, 0, 165))
+            p.setPen(QPen(QColor(255, 255, 255, 150), 1))
+            p.drawLine(QPointF(x, 0), QPointF(x, self.height()))
+
+    def _set_key(self, end, value):
+        """Set this hue's key from a chroma. The min stops at the max, and the reverse."""
+        holds, h = self._holds(), self.picker.lch[2]
+        if holds <= 0.0:                # black or white: no chroma to take a part of
+            return
+        chroma = shared_link().keys
+        low, high = chroma.part(keys.MIN, h), chroma.part(keys.MAX, h)
+        part = value / holds
+        chroma.set_at(end, h, max(low, part) if end == keys.MAX else min(high, part))
+        self.limited.emit()
+
+    def _key_menu(self, e):
+        chroma, holds, h = shared_link().keys, self._holds(), self.picker.lch[2]
+        value = self._value_at(e.pos().x())
+        text = "%.0f%% at %.0f\u00b0" % (min(1.0, value / holds) * 100 if holds else 0.0, h)
+        menu = QMenu(self)
+        low = menu.addAction("Set minimum key here: " + text)
+        high = menu.addAction("Set maximum key here: " + text)
+        for action in (low, high):
+            action.setEnabled(holds > 0.0)
+        menu.addSeparator()
+        clear = menu.addAction("Delete all chroma keys")
+        clear.setEnabled(bool(chroma))
+        chosen = menu.exec_(e.globalPos())
+        if chosen is clear:
+            chroma.clear()
+            self.limited.emit()
+        elif chosen is not None:
+            self._set_key(keys.MIN if chosen is low else keys.MAX, value)
+
     def contextMenuEvent(self, e):
         if not self._has_limits():
+            return
+        if self.kind == "C":
+            self._key_menu(e)
             return
         t = min(1.0, max(0.0, e.pos().x() / max(1, self.width() - 1)))
         value = self.lo + t * (self.hi - self.lo)
@@ -439,18 +607,23 @@ class LchSlider(QWidget):
         """The limit whose line is under x: 0 (min), 1 (max) or None."""
         if not self._has_limits():
             return None
-        first, last = relative.NO_LIMITS[self.kind]
-        lines = [(abs(x - self._x(v)), end) for end, v in enumerate(shared_link().limits[self.kind])
-                 if first < v < last]
+        if self.kind == "C":
+            limits = self._key_lines()
+        else:
+            first, last = relative.NO_LIMITS[self.kind]
+            limits = [(end, v) for end, v in enumerate(shared_link().limits[self.kind]) if first < v < last]
+        lines = [(abs(x - self._x(v)), end) for end, v in limits]
         if len(lines) == 2 and lines[0][0] == lines[1][0]:      # both in one place
-            lo = self._x(shared_link().limits[self.kind][0])
-            lines = [lines[0] if x < lo else lines[1]]
+            lines = [lines[0] if x < self._x(limits[0][1]) else lines[1]]
         gap, end = min(lines, default=(self.GRAB + 1, None))
         return end if gap <= self.GRAB else None
 
     def _drag_limit(self, x):
         end, start = self.dragged
         t = min(1.0, max(0.0, x / max(1, self.width() - 1)))
+        if self.kind == "C":
+            self._set_key(end, self.lo + t * (self.hi - self.lo))
+            return
         link = shared_link()
         link.limits[self.kind] = start      # a limit pushed on the way comes back
         link.set_limit(self.kind, end, self.lo + t * (self.hi - self.lo))
@@ -485,7 +658,7 @@ class LchSlider(QWidget):
             return
         x = e.pos().x()
         end = self._limit_at(x)
-        limits = shared_link().limits[self.kind]
+        limits = shared_link().limits.get(self.kind)    # None for C, which has keys
         if self._on_target(x):
             self.aiming = True              # like a limit, it moves with the first move
         elif end is not None:
@@ -748,9 +921,11 @@ class OffsetEditor(QWidget):
             aim = kind == "h" and link.aimed
             sign = "\u00bb" if aim else "\u00d7" if scaled else "\u0394"
             grid.addWidget(QLabel(sign + kind), i + 1, 0)
-            lo, hi = relative.NO_LIMITS[kind]
-            values = (link.offset[i],) + tuple(link.limits[kind])
-            ranges = ((-reach, reach), (lo * scale, hi * scale), (lo * scale, hi * scale))
+            values, ranges = (link.offset[i],), ((-reach, reach),)
+            if kind in link.limits:         # C has keys, set on its slider and the ring
+                lo, hi = relative.NO_LIMITS[kind]
+                values += tuple(link.limits[kind])
+                ranges += ((lo * scale, hi * scale),) * 2
             self.fields[kind] = []
             columns = [(v, span, decimals, scale) for v, span in zip(values, ranges)]
             if scaled:
@@ -816,6 +991,7 @@ class OklchDocker(DockWidget):
         lay.setSpacing(4)
         self.wheel = HueTriangle(self)
         self.wheel.picked.connect(self._from_wheel)
+        self.wheel.keyed.connect(self._offset_edited)
         lay.addWidget(self.wheel, 1)
 
         bottom = QHBoxLayout()
@@ -883,11 +1059,12 @@ class OklchDocker(DockWidget):
         offset = shared_link().offset if base else None
         scaled = shared_link().scaled
         target = shared_link().target if base and shared_link().aimed else None
-        limits = tuple(shared_link().limits.values())
+        limits = tuple(shared_link().limits.values()) + shared_link().keys.state()
         shown = (self.lch, self.want_c, base, offset, scaled, target, limits)
         if shown == self.shown:
             return
         self.shown = shown
+        self.wheel.update()              # the chroma keys can change alone
         for kind, value in zip("LCh", offset or self.lch):
             mode = ("scale" if kind in scaled else "add") if base else None
             if kind == "h" and target is not None:
