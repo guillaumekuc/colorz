@@ -10,7 +10,6 @@ from . import color, keys, limits, oklab, painting, wheel_geometry
 TRIANGLE_COLUMNS = 80   # rendered width of the triangle, scaled up smoothly
 DOT_RADIUS = 3.5
 DOT_GRAB = DOT_RADIUS + 3
-DOT_ROOM = 10           # between the ring and the widget's edge or the triangle
 END_NAMES = {limits.MINIMUM: "Min", limits.MAXIMUM: "Max"}
 CURVE_NAMES = {keys.ROUND: "Round", "1": "Smooth", "2": "Low for longer",
                "3": "Low for longest"}
@@ -57,13 +56,12 @@ class HueWheel(QtWidgets.QWidget):
         return self.picker.link.keys
 
     def _geometry(self):
-        """Of the current hue. The ring gives way to the dots when there are keys."""
+        """Of the current hue."""
         hue = self.picker.lch.hue
         if self.gamut is None or self.gamut.hue != hue:
             self.gamut = wheel_geometry.Gamut(hue)
 
-        return wheel_geometry.WheelGeometry(self.width(), self.height(),
-                                            DOT_ROOM if self.keys else 0, self.gamut)
+        return wheel_geometry.WheelGeometry(self.width(), self.height(), self.gamut)
 
     # Painting
 
@@ -151,8 +149,8 @@ class HueWheel(QtWidgets.QWidget):
 
     def _key_dots(self, geometry):
         """Max keys outside the ring, min keys inside."""
-        radii = {limits.MINIMUM: geometry.inner_radius - DOT_ROOM / 2,
-                 limits.MAXIMUM: geometry.outer_radius + DOT_ROOM / 2 + 1}
+        radii = {limits.MINIMUM: geometry.inner_radius - wheel_geometry.DOT_ROOM / 2,
+                 limits.MAXIMUM: geometry.outer_radius + wheel_geometry.DOT_ROOM / 2 + 1}
 
         return [KeyDot(end, index,
                        geometry.center + painting.hue_direction(key.hue) * radius)
