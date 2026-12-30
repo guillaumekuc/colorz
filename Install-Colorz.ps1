@@ -9,12 +9,16 @@
   kept, but Krita forgets where the docker was, so show it again once.
 .PARAMETER Link
   For development: links the plugin folder to this repo instead of copying it, so a
-  restart of Krita is enough to load a change. Run again without -Link to go back to a copy.
+  restart of Krita is enough to load a change. A linked install stays linked when the
+  script runs again without -Link.
+.PARAMETER Copy
+  Goes back from a link to a copy.
 .PARAMETER Uninstall
   Removes the plugin files and the kritarc entry.
 #>
 param(
     [switch]$Link,
+    [switch]$Copy,
     [switch]$Uninstall,
     [string]$KritarcPath = (Join-Path $env:LOCALAPPDATA 'kritarc'),
     [string]$ResourceDir = (Join-Path $env:APPDATA 'krita')
@@ -39,6 +43,13 @@ $pykrita = Join-Path $ResourceDir 'pykrita'
 $targets = @((Join-Path $pykrita 'colorz.desktop'), (Join-Path $pykrita 'colorz'))
 
 $oldTargets = @((Join-Path $pykrita 'oklch_picker.desktop'), (Join-Path $pykrita 'oklch_picker'))
+
+# A linked install stays linked, also from the plugin's first name, unless -Copy.
+if ($Link -and $Copy) { throw 'Use -Link or -Copy, not both.' }
+foreach ($t in @($targets[1], $oldTargets[1])) {
+    $item = Get-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue
+    if (-not $Copy -and $item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $Link = $true }
+}
 
 # --- kritarc: [python] enable_colorz -------------------------------------
 $lines = @()

@@ -60,7 +60,7 @@ Update: pull, then run the script again with Krita closed. An install under the 
 | `[python] enable_colorz=true` | `%LOCALAPPDATA%\kritarc` (backup `kritarc.bak-colorz-<time>` first) |
 
 ## Develop
-- `Install-Colorz.ps1 -Link` (once, Krita closed): links the installed plugin to this folder instead of copying it, so a restart of Krita loads your changes.
+- `Install-Colorz.ps1 -Link` (once, Krita closed): links the installed plugin to this folder instead of copying it, so a restart of Krita loads your changes. Running the script again keeps the link; `-Copy` goes back to a copy.
 - `pykrita/colorz/oklab.py`: conversions, gamut test, max chroma (binary search). Tests: `python -m unittest discover -s tests`.
 - `pykrita/colorz/relative.py`: the link's offset, limits and swap detection, no Krita import (tested too).
 - `pykrita/colorz/keys.py`: the chroma keys and the curves between them (tested too).
