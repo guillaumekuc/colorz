@@ -130,8 +130,6 @@ class HueWheel(QtWidgets.QWidget):
             painter.setPen(QtCore.Qt.NoPen)
             painter.setBrush(SHADE)
             painter.drawPolygon(QtGui.QPolygonF([*outline, limit_tip]))
-            painter.setPen(QtGui.QPen(painting.LIMIT_LINE, 1))
-            painter.drawPolyline(QtGui.QPolygonF([black, limit_tip, white]))
 
     @staticmethod
     def _draw_key_dot(painter, dot):
