@@ -40,7 +40,7 @@ Click a label to change how its channel follows the base:
 Decide once, e.g. reds at 35%, greens and purples at 20%, blues untouched (a 100% key), then pick freely. The hues between two keys blend from one to the other; a single key counts for every hue. Shared by both colors like the L range: a pick may pass them, with the warning sign, the relative color never does.
 
 - **Set:** Shift-drag the C slider, or right-click it. Dragging a limit's line moves this hue's key, or adds one.
-- **Ring:** max keys are full dots outside it, min keys hollow dots inside. Drag a dot to change its hue; right-click it to type its %, delete it, or choose the curve between keys (Round, or three that stay low for longer and longer).
+- **Ring:** max keys are full dots outside it, min keys hollow dots inside. Drag a dot to change its hue; right-click it to type its % or delete it.
 - **Triangle and C slider:** what the keys rule out at the current hue is darkened. Where a min passes a max, the max wins.
 
 ## Install (Windows)

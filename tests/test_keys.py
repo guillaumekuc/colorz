@@ -36,19 +36,18 @@ class KeysTest(unittest.TestCase):
         for hue in (0.0, RED, 200.0, 359.9):
             self.assertEqual(self.keys.part(MAXIMUM, hue), 0.4)
 
-    def test_each_key_keeps_its_value_in_every_curve(self):
+    def test_each_key_keeps_its_value(self):
         chroma_keys = example()
-        for chroma_keys.curve in keys.CURVES:
-            for key in chroma_keys.sets[MAXIMUM]:
-                self.assertAlmostEqual(chroma_keys.part(MAXIMUM, key.hue), key.part)
+        for key in chroma_keys.sets[MAXIMUM]:
+            self.assertAlmostEqual(chroma_keys.part(MAXIMUM, key.hue), key.part)
 
     def test_between_keys_stays_between_their_values(self):
         chroma_keys = example()
         first_key, *next_keys = ordered = sorted(chroma_keys.sets[MAXIMUM])
-        cases = [(curve, before, after, step / 20) for curve in keys.CURVES
+        cases = [(before, after, step / 20)
                  for before, after in zip(ordered, [*next_keys, first_key])
                  for step in range(21)]
-        for chroma_keys.curve, before, after, progress in cases:
+        for before, after, progress in cases:
             hue = before.hue + (after.hue - before.hue) % 360.0 * progress
             part = chroma_keys.part(MAXIMUM, hue)
             self.assertGreaterEqual(part, min(before.part, after.part) - 1e-9)
@@ -57,9 +56,8 @@ class KeysTest(unittest.TestCase):
     def test_halfway(self):
         add_keys(self.keys, MAXIMUM, (350.0, 0.2), (30.0, 1.0))     # across 0
 
-        for self.keys.curve, part in (("1", 0.6), ("2", 0.4), ("3", 0.3), (keys.ROUND, 0.354)):
-            self.assertAlmostEqual(self.keys.part(MAXIMUM, 10.0), part, places=3)
-            self.assertAlmostEqual(self.keys.part(MAXIMUM, 190.0), part, places=3)
+        self.assertAlmostEqual(self.keys.part(MAXIMUM, 10.0), 0.354, places=3)
+        self.assertAlmostEqual(self.keys.part(MAXIMUM, 190.0), 0.354, places=3)
 
     def test_round_takes_a_key_at_zero(self):
         add_keys(self.keys, MAXIMUM, (0.0, 0.0), (180.0, 1.0))
@@ -99,15 +97,18 @@ class KeysTest(unittest.TestCase):
 
     def test_save_and_load(self):
         chroma_keys = example()
-        chroma_keys.curve = "2"
 
         saved = json.loads(json.dumps(chroma_keys.dump()))
 
         self.assertEqual(keys.Keys.load(saved).state(), chroma_keys.state())
 
+    def test_keys_saved_with_a_curve_still_load(self):
+        saved = {"min": [], "max": [[29.0, 0.4]], "curve": "2"}
+
+        self.assertEqual(keys.Keys.load(saved).sets[MAXIMUM], [(29.0, 0.4)])
+
     def test_damaged_keys_are_none(self):
-        for damaged in (None, {}, [], {"min": [[1]], "max": [], "curve": "round"},
-                        {"min": [], "max": [[0, 1]], "curve": "9"}):
+        for damaged in (None, {}, [], {"min": [[1]], "max": []}, {"min": []}):
             self.assertFalse(keys.Keys.load(damaged))
 
 

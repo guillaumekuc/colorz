@@ -11,8 +11,6 @@ TRIANGLE_COLUMNS = 80   # rendered width of the triangle, scaled up smoothly
 DOT_RADIUS = 3.5
 DOT_GRAB = DOT_RADIUS + 3
 END_NAMES = {limits.MINIMUM: "Min", limits.MAXIMUM: "Max"}
-CURVE_NAMES = {keys.ROUND: "Round", "1": "Smooth", "2": "Low for longer",
-               "3": "Low for longest"}
 SHADE = QtGui.QColor(0, 0, 0, 150)
 
 
@@ -176,7 +174,7 @@ class HueWheel(QtWidgets.QWidget):
 
         QtWidgets.QToolTip.showText(
             event.globalPos(),
-            self._key_text(dot) + "\nDrag to change its hue. Right-click: %, delete, curve.",
+            self._key_text(dot) + "\nDrag to change its hue. Right-click: %, delete.",
             self)
 
         return True
@@ -191,23 +189,10 @@ class HueWheel(QtWidgets.QWidget):
                     functools.partial(self._ask_part, dot),
                     menu.addAction("Delete"):
                     functools.partial(self.keys.remove, dot.end, dot.index)}
-        menu.addSeparator()
-        commands.update(self._add_curves(menu.addMenu("Between keys")))
         command = commands.get(menu.exec_(event.globalPos()))
         if command:
             command()
             self.keyed.emit()
-
-    def _add_curves(self, menu):
-        """A checkable entry per curve. Returns what each one does."""
-        commands = {}
-        for curve in keys.CURVES:
-            action = menu.addAction(CURVE_NAMES[curve])
-            action.setCheckable(True)
-            action.setChecked(curve == self.keys.curve)
-            commands[action] = functools.partial(setattr, self.keys, "curve", curve)
-
-        return commands
 
     def _ask_part(self, dot):
         part, is_accepted = QtWidgets.QInputDialog.getDouble(

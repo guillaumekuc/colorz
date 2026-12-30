@@ -146,9 +146,6 @@ def chroma_keys(user):
     user.drag(user.wheel, [second_key, ring_spot(user, 40, 4), ring_spot(user, 80, 4)])
     user.note("key dragged around the ring")
     moved_key = ring_spot(user, 80, 4)
-    for curve in ("Smooth", "Low for longer", "Low for longest", "Round"):
-        user.menu(user.wheel, moved_key, curve)
-        user.note("curve " + curve)
     user.menu(user.wheel, moved_key, "Max chroma", (35.0, True))
     user.note("key typed")
     user.menu(user.wheel, moved_key, "Max chroma", (90.0, False))
