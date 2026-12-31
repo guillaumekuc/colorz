@@ -73,8 +73,9 @@ class Link:
 
     def _moved(self, base, channel):
         start, amount = base.channel(channel), self.offset.channel(channel)
+        moved = start * amount if channel in self.scaled else start + amount
 
-        return start * amount if channel in self.scaled else start + amount
+        return max(0.0, moved)      # a chroma below 0 would be the opposite hue
 
     def _turn(self, hue):
         """Degrees the hue turns by. When aimed, toward the target by the shorter way

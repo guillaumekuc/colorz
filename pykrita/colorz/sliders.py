@@ -38,6 +38,7 @@ class Shade(typing.NamedTuple):
 class ChannelSlider(QtWidgets.QWidget):
     moved = QtCore.pyqtSignal(float)
     limited = QtCore.pyqtSignal()       # its min or max, or the target hue, was changed here
+    dragged = QtCore.pyqtSignal(bool)   # True at the press, False at the release
     channel = None
     tip = ""
 
@@ -139,6 +140,7 @@ class ChannelSlider(QtWidgets.QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == QtCore.Qt.LeftButton:
+            self.dragged.emit(True)
             is_shift_held = bool(event.modifiers() & QtCore.Qt.ShiftModifier)
             self.drag = self._started_drag(event.pos().x(), is_shift_held)
 
@@ -152,6 +154,7 @@ class ChannelSlider(QtWidgets.QWidget):
     def mouseReleaseEvent(self, event):
         if event.button() == QtCore.Qt.LeftButton:
             self.drag = None
+            self.dragged.emit(False)
             self._hover(event.pos().x())
 
     def _started_drag(self, across, is_shift_held):

@@ -1,5 +1,6 @@
 """Colorz: the docker that picks Krita's two colors in OKLCH. What it does: README.md."""
 import functools
+import typing
 
 import krita
 from PyQt5 import QtCore, QtWidgets
@@ -8,6 +9,18 @@ from . import color, fields, hue_wheel, krita_colors, oklab, pair, sliders, swat
 
 READ_INTERVAL = 250     # milliseconds between two readings of Krita's colors
 SAVE_DELAY = 500        # milliseconds after the last change of the link
+NARROW = 240            # below this width the rows leave more of it to the sliders
+
+
+class RowSpace(typing.NamedTuple):
+    """What the sliders do not get of the width, in pixels."""
+    swatch_gap: int
+    gap: int
+    field: int
+    has_units: bool
+
+
+WIDE_ROWS, NARROW_ROWS = RowSpace(10, 8, 48, True), RowSpace(8, 4, 46, False)
 
 
 class OklchDocker(krita.DockWidget):
@@ -29,8 +42,10 @@ class OklchDocker(krita.DockWidget):
         self.active = color.FOREGROUND
         self.other_rgb = color.WHITE        # of the slot this picker does not edit
         self.shown = None           # what the sliders and fields show
-        self.sliders, self.fields, self.labels = {}, {}, {}
+        self.sliders, self.fields, self.labels, self.unit_labels = {}, {}, {}, {}
+        self.rows, self.row_space = [], None
         self._build()
+        self._fit_rows(self.width())
         self._start_timers()
         self._show_color(self.lch)
 
@@ -42,6 +57,7 @@ class OklchDocker(krita.DockWidget):
 
     def _build(self):
         root = QtWidgets.QWidget(self)
+        root.setFocusPolicy(QtCore.Qt.ClickFocus)   # a click takes the keyboard off a field
         layout = QtWidgets.QVBoxLayout(root)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(4)
@@ -53,9 +69,8 @@ class OklchDocker(krita.DockWidget):
         self.setWidget(root)
 
     def _built_bottom(self):
-        bottom = QtWidgets.QHBoxLayout()
+        self.bottom = bottom = QtWidgets.QHBoxLayout()
         bottom.setContentsMargins(2, 4, 2, 0)
-        bottom.setSpacing(10)
         self.swatch = swatch.Swatch(self)
         self.swatch.activated.connect(self._activate)
         self.swatch.link_toggled.connect(self._toggle_link)
@@ -65,6 +80,7 @@ class OklchDocker(krita.DockWidget):
         rows.setSpacing(4)
         for channel in color.CHANNELS:
             rows.addLayout(self._built_row(channel))
+        self.sliders[color.HUE].dragged.connect(self.wheel.set_hue_dragged)
         bottom.addLayout(rows, 1)
 
         return bottom
@@ -78,20 +94,41 @@ class OklchDocker(krita.DockWidget):
         field = fields.ValueField(channel)
         field.edited.connect(functools.partial(self._type_channel, channel))
         unit_label = QtWidgets.QLabel(fields.UNITS[channel].symbol)
-        unit_label.setFixedWidth(12)
+        unit_label.setFixedWidth(16)
+        unit_label.setContentsMargins(4, 0, 0, 0)
         self.labels[channel] = label
         self.sliders[channel] = slider
         self.fields[channel] = field
+        self.unit_labels[channel] = unit_label
 
+        number = QtWidgets.QHBoxLayout()
+        number.setSpacing(0)
+        number.addWidget(field)
+        number.addWidget(unit_label)
         row = QtWidgets.QHBoxLayout()
-        row.setSpacing(8)
         row.addWidget(label)
         row.addWidget(slider, 1)
-        row.addWidget(field)
-        row.addSpacing(-4)
-        row.addWidget(unit_label)
+        row.addLayout(number)
+        self.rows.append(row)
 
         return row
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_rows(event.size().width())
+
+    def _fit_rows(self, width):
+        space = NARROW_ROWS if width < NARROW else WIDE_ROWS
+        if space == self.row_space:
+            return
+
+        self.row_space = space
+        self.bottom.setSpacing(space.swatch_gap)
+        for row in self.rows:
+            row.setSpacing(space.gap)
+        for channel in color.CHANNELS:
+            self.fields[channel].setFixedWidth(space.field)
+            self.unit_labels[channel].setVisible(space.has_units)
 
     def _start_timers(self):
         self.read_timer = QtCore.QTimer(self)
@@ -170,7 +207,7 @@ class OklchDocker(krita.DockWidget):
             self.link.set_channel(channel, value)
             self._apply_link()
         else:
-            self._pick_channel(channel, value)
+            self._pick_channel(channel, value % 360.0 if channel == color.HUE else value)
 
     # Krita's colors
 

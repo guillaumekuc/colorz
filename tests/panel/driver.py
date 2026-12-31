@@ -13,7 +13,7 @@ SHIFT = QtCore.Qt.ShiftModifier
 CTRL = QtCore.Qt.ControlModifier
 LEFT = QtCore.Qt.LeftButton
 NO_BUTTON = QtCore.Qt.NoButton
-DOCKER_SIZE = (300, 400)
+DOCKER_WIDTH, DOCKER_HEIGHT = 300, 400
 STARTED = "started"         # property of a timer the docker started
 
 
@@ -55,7 +55,7 @@ class Driver:
         self.seen = []
         self.choice = None
         self.typed = (0.0, False)
-        docker.resize(*DOCKER_SIZE)
+        docker.resize(DOCKER_WIDTH, DOCKER_HEIGHT)
         docker.show()
         QtWidgets.QApplication.processEvents()
         self._watch_popups()
@@ -164,6 +164,21 @@ class Driver:
             view.foreground = type(view.foreground)(QtGui.QColor(foreground))
         if background:
             view.background = type(view.background)(QtGui.QColor(background))
+
+    def type_text(self, field, text):
+        """Over what the field holds, then Enter."""
+        field.selectAll()
+        for key, character in [*((0, character) for character in text),
+                               (QtCore.Qt.Key_Return, "\r")]:
+            QtWidgets.QApplication.sendEvent(
+                field, QtGui.QKeyEvent(QtCore.QEvent.KeyPress, key, NO_KEY, character))
+
+    def focus_by_click(self, widget):
+        """The keyboard goes where Qt sends it on a click: these events do not move it."""
+        while widget and not widget.focusPolicy() & QtCore.Qt.ClickFocus:
+            widget = widget.parentWidget()
+        if widget:
+            widget.setFocus()
 
     def popup(self):
         """The fields of the offset popup, in reading order."""

@@ -1,6 +1,8 @@
 """The recorded session: every feature of the docker, one step after the other."""
 import math
 
+from PyQt5 import QtWidgets
+
 from . import driver, fake_krita
 
 SLIDER_MIDDLE = 9
@@ -280,6 +282,70 @@ def offset_popup(user):
     user.note("plain offsets")
 
 
+def typing(user):
+    user.set_krita_colors("#c08040", "#606a70")
+    user.click(user.swatch, FOREGROUND_SPOT)
+    user.wait()
+    for channel, text in (("C", "0.05"), ("C", "0,08"), ("h", "-10"), ("h", "370"), ("h", "0")):
+        user.type_text(user.fields[channel], text)
+        user.note("typed %s %s" % (channel, text))
+    for channel, steps in (("C", 1), ("C", -2), ("h", -1), ("L", 1)):
+        user.fields[channel].stepBy(steps)
+        user.note("%d steps of the %s field" % (steps, channel))
+
+
+def keyboard(user):
+    """A click on any other part of Colorz takes the keyboard off a field."""
+    QtWidgets.QApplication.setActiveWindow(user.docker)
+    field = user.fields["L"]
+    for widget in (user.wheel, user.swatch, *user.sliders.values(), *user.labels.values()):
+        field.setFocus()
+        has_focus = [field.hasFocus()]
+        user.focus_by_click(widget)
+        user.seen.append([*has_focus, field.hasFocus()])
+    user.note("clicks beside a field")
+
+
+def hue_drag(user):
+    """The triangle is rougher until the button is released, then the same as without a drag."""
+    user.press(user.wheel, ring_spot(user, 30, 14))
+    user.move(user.wheel, ring_spot(user, 100, 14))
+    user.note("on the ring, button held")
+    user.release(user.wheel, ring_spot(user, 100, 14))
+    user.note("on the ring, released")
+    user.press(user.sliders["h"], slider_spot(user, "h", 0.5))
+    user.move(user.sliders["h"], slider_spot(user, "h", 0.2))
+    user.note("on the slider, button held")
+    user.release(user.sliders["h"], slider_spot(user, "h", 0.2))
+    user.note("on the slider, released")
+
+
+def narrow_docker(user):
+    """The rows tighten, then come back as they were."""
+    for width in (239, 200, driver.DOCKER_WIDTH):
+        user.docker.resize(width, user.docker.height())
+        QtWidgets.QApplication.processEvents()
+        user.seen.append([slider.width() for slider in user.sliders.values()])
+        user.note("%d pixels wide" % width)
+
+
+def link_below_grey(user):
+    """The linked color, duller than its base, stays a grey while the base is one."""
+    user.set_krita_colors("#c08040", "#606a70")
+    user.click(user.swatch, BACKGROUND_SPOT)
+    user.click(user.swatch, LINK_MARK)
+    user.wait()
+    user.note("linked to a more colorful base")
+    for name, base in (("grey", "#808080"), ("colorful again", "#c08040")):
+        user.set_krita_colors(foreground=base)
+        user.wait()
+        user.note("base " + name)
+    user.fields["C"].stepBy(1)
+    user.note("a step of the chroma offset")
+    user.click(user.swatch, LINK_MARK)
+    user.wait()
+
+
 def two_windows(user, other_user):
     first, second = user.krita.window, fake_krita.Window()
     user.krita.window = second
@@ -317,5 +383,10 @@ def play(krita_application, create_docker):
         user.steps[-1]["step"] += " (end of %s)" % part.__name__
     other_user = driver.Driver(krita_application, create_docker())
     two_windows(user, other_user)
+    typing(user)
+    keyboard(user)
+    hue_drag(user)
+    narrow_docker(user)
+    link_below_grey(user)
 
     return user.steps + other_user.steps

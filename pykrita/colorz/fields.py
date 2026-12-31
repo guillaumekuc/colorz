@@ -17,15 +17,19 @@ class Unit(typing.NamedTuple):
     symbol: str
     scale: float            # shown value for 1
     decimals: int
+    step: float             # of the arrows and the mouse wheel, as shown
 
 
-UNITS = {color.LIGHTNESS: Unit("%", 100, 1), color.CHROMA: Unit("", 1, 3),
-         color.HUE: Unit("\u00b0", 1, 1)}
-FACTOR_UNIT = Unit("", 1, 2)
+UNITS = {color.LIGHTNESS: Unit("%", 100, 1, 1.0), color.CHROMA: Unit("", 1, 3, 0.005),
+         color.HUE: Unit("\u00b0", 1, 1, 1.0)}
+FACTOR_UNIT = Unit("", 1, 2, 0.05)
 FACTOR_RANGE = limits.Limits(0.0, link.MAX_FACTOR)
 OFFSET_RANGES = {color.LIGHTNESS: limits.Limits(-1.0, 1.0),
                  color.CHROMA: limits.Limits(-oklab.CHROMA_MAX, oklab.CHROMA_MAX),
                  color.HUE: limits.Limits(-180.0, 180.0)}
+
+# A hue typed or stepped past an end goes around, as on its slider.
+TYPED_RANGES = {**sliders.CHANNEL_RANGES, color.HUE: limits.Limits(-360.0, 720.0)}
 
 
 def offset_mode(current_link, channel):
@@ -47,32 +51,48 @@ class NumberField(QtWidgets.QDoubleSpinBox):
     """Shows a value in its unit; edited reports it back in the channel's own scale."""
     edited = QtCore.pyqtSignal(float)
 
-    def __init__(self, width):
+    def __init__(self):
         super().__init__()
         self.unit = FACTOR_UNIT
         self.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
         self.setKeyboardTracking(False)
-        self.setFixedWidth(width)
         self.setAlignment(QtCore.Qt.AlignRight)
         self.valueChanged.connect(lambda shown: self.edited.emit(shown / self.unit.scale))
+
+    # A dot or a comma, whichever the system uses: a tablet's keypad often has only one.
+
+    def _with_system_point(self, text):
+        point = self.locale().decimalPoint()
+
+        return text.replace(".", point).replace(",", point)
+
+    def validate(self, text, cursor):
+        return super().validate(self._with_system_point(text), cursor)
+
+    def valueFromText(self, text):
+        return super().valueFromText(self._with_system_point(text))
 
     def show_number(self, value, unit, allowed):
         """Set the field without reporting it as typed."""
         self.unit = unit
         self.blockSignals(True)
         self.setDecimals(unit.decimals)
+        self.setSingleStep(unit.step)
         self.setRange(allowed.minimum * unit.scale, allowed.maximum * unit.scale)
         self.setValue(value * unit.scale)
         self.blockSignals(False)
 
 
 class ValueField(NumberField):
-    """A channel's value, or while the relative color is edited, its offset."""
+    """A channel's value, or while the relative color is edited, its offset. The keyboard goes
+    back to Krita's shortcuts after Enter; a click elsewhere in Colorz does it too, see
+    docker.py."""
 
     def __init__(self, channel):
-        super().__init__(48)
+        super().__init__()
         self.channel = channel
         self.mode = None
+        self.setFocusPolicy(QtCore.Qt.StrongFocus)      # the mouse wheel does not take it
         self.show_value(0.0, None)
 
     def textFromValue(self, value):
@@ -80,10 +100,14 @@ class ValueField(NumberField):
 
         return "+" + text if self.mode == ADD and value > 0 else text
 
+    def keyPressEvent(self, event):
+        super().keyPressEvent(event)
+        if event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            self.clearFocus()
+
     def show_value(self, value, mode):
         self.mode = mode
-        allowed = (offset_range(self.channel, mode) if mode
-                   else sliders.CHANNEL_RANGES[self.channel])
+        allowed = offset_range(self.channel, mode) if mode else TYPED_RANGES[self.channel]
         self.show_number(value, offset_unit(self.channel, mode), allowed)
 
 
@@ -174,7 +198,8 @@ class OffsetEditor(QtWidgets.QWidget):
             store(value)
             self.changed.emit()
 
-        field = NumberField(56)
+        field = NumberField()
+        field.setFixedWidth(56)
         field.edited.connect(store_and_report)
         self.grid.addWidget(field, row, column)
 
