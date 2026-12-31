@@ -30,6 +30,12 @@ class OffsetTest(LinkCase):
 
         self.assert_close(self.link.result(LIT), (0.53, 0.07, 90.0))
 
+    def test_chroma_stops_at_grey_and_comes_back(self):
+        self.link.offset = color.Lch(0.0, -0.08, 0.0)
+
+        self.assertEqual(self.link.result(DARK).chroma, 0.0)
+        self.assertAlmostEqual(self.link.result(LIT).chroma, 0.02)
+
     def test_hue_wraps(self):
         base = color.Lch(0.5, 0.05, 350.0)
 
