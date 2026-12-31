@@ -17,11 +17,12 @@ class Unit(typing.NamedTuple):
     symbol: str
     scale: float            # shown value for 1
     decimals: int
+    step: float             # of the arrows and the mouse wheel, as shown
 
 
-UNITS = {color.LIGHTNESS: Unit("%", 100, 1), color.CHROMA: Unit("", 1, 3),
-         color.HUE: Unit("\u00b0", 1, 1)}
-FACTOR_UNIT = Unit("", 1, 2)
+UNITS = {color.LIGHTNESS: Unit("%", 100, 1, 1.0), color.CHROMA: Unit("", 1, 3, 0.005),
+         color.HUE: Unit("\u00b0", 1, 1, 1.0)}
+FACTOR_UNIT = Unit("", 1, 2, 0.05)
 FACTOR_RANGE = limits.Limits(0.0, link.MAX_FACTOR)
 OFFSET_RANGES = {color.LIGHTNESS: limits.Limits(-1.0, 1.0),
                  color.CHROMA: limits.Limits(-oklab.CHROMA_MAX, oklab.CHROMA_MAX),
@@ -61,6 +62,7 @@ class NumberField(QtWidgets.QDoubleSpinBox):
         self.unit = unit
         self.blockSignals(True)
         self.setDecimals(unit.decimals)
+        self.setSingleStep(unit.step)
         self.setRange(allowed.minimum * unit.scale, allowed.maximum * unit.scale)
         self.setValue(value * unit.scale)
         self.blockSignals(False)
