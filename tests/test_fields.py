@@ -73,6 +73,13 @@ class TypingTest(FieldCase):
 
                 self.assertEqual(self.edits, [0.05])
 
+    def test_hue_past_an_end_is_not_cut(self):
+        for text, typed in (("-10", -10.0), ("370", 370.0)):
+            with self.subTest(text=text):
+                self.type_text(self.field(HUE, 50.0), text)
+
+                self.assertEqual(self.edits, [typed])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -28,6 +28,9 @@ OFFSET_RANGES = {color.LIGHTNESS: limits.Limits(-1.0, 1.0),
                  color.CHROMA: limits.Limits(-oklab.CHROMA_MAX, oklab.CHROMA_MAX),
                  color.HUE: limits.Limits(-180.0, 180.0)}
 
+# A hue typed or stepped past an end goes around, as on its slider.
+TYPED_RANGES = {**sliders.CHANNEL_RANGES, color.HUE: limits.Limits(-360.0, 720.0)}
+
 
 def offset_mode(current_link, channel):
     if channel == color.HUE and current_link.is_aimed:
@@ -97,8 +100,7 @@ class ValueField(NumberField):
 
     def show_value(self, value, mode):
         self.mode = mode
-        allowed = (offset_range(self.channel, mode) if mode
-                   else sliders.CHANNEL_RANGES[self.channel])
+        allowed = offset_range(self.channel, mode) if mode else TYPED_RANGES[self.channel]
         self.show_number(value, offset_unit(self.channel, mode), allowed)
 
 

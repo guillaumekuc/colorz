@@ -170,7 +170,7 @@ class OklchDocker(krita.DockWidget):
             self.link.set_channel(channel, value)
             self._apply_link()
         else:
-            self._pick_channel(channel, value)
+            self._pick_channel(channel, value % 360.0 if channel == color.HUE else value)
 
     # Krita's colors
 
