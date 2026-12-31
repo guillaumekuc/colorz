@@ -1,4 +1,5 @@
 """The number fields, typed in as on a keyboard."""
+import itertools
 import unittest
 
 from colorz import color
@@ -57,6 +58,20 @@ class StepTest(FieldCase):
 
                 (edit,) = self.edits
                 self.assertAlmostEqual(edit, stepped)
+
+
+class TypingTest(FieldCase):
+    def test_dot_and_comma_in_any_language(self):
+        from PyQt5 import QtCore
+
+        languages = QtCore.QLocale.French, QtCore.QLocale.English, QtCore.QLocale.German
+        for language, text in itertools.product(languages, ("0.05", "0,05")):
+            with self.subTest(language=language, text=text):
+                field = self.field(CHROMA, 0.2)
+                field.setLocale(QtCore.QLocale(language))
+                self.type_text(field, text)
+
+                self.assertEqual(self.edits, [0.05])
 
 
 if __name__ == "__main__":

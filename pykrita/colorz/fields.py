@@ -57,6 +57,19 @@ class NumberField(QtWidgets.QDoubleSpinBox):
         self.setAlignment(QtCore.Qt.AlignRight)
         self.valueChanged.connect(lambda shown: self.edited.emit(shown / self.unit.scale))
 
+    # A dot or a comma, whichever the system uses: a tablet's keypad often has only one.
+
+    def _with_system_point(self, text):
+        point = self.locale().decimalPoint()
+
+        return text.replace(".", point).replace(",", point)
+
+    def validate(self, text, cursor):
+        return super().validate(self._with_system_point(text), cursor)
+
+    def valueFromText(self, text):
+        return super().valueFromText(self._with_system_point(text))
+
     def show_number(self, value, unit, allowed):
         """Set the field without reporting it as typed."""
         self.unit = unit
