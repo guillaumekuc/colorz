@@ -51,12 +51,11 @@ class NumberField(QtWidgets.QDoubleSpinBox):
     """Shows a value in its unit; edited reports it back in the channel's own scale."""
     edited = QtCore.pyqtSignal(float)
 
-    def __init__(self, width):
+    def __init__(self):
         super().__init__()
         self.unit = FACTOR_UNIT
         self.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
         self.setKeyboardTracking(False)
-        self.setFixedWidth(width)
         self.setAlignment(QtCore.Qt.AlignRight)
         self.valueChanged.connect(lambda shown: self.edited.emit(shown / self.unit.scale))
 
@@ -90,7 +89,7 @@ class ValueField(NumberField):
     docker.py."""
 
     def __init__(self, channel):
-        super().__init__(48)
+        super().__init__()
         self.channel = channel
         self.mode = None
         self.setFocusPolicy(QtCore.Qt.StrongFocus)      # the mouse wheel does not take it
@@ -199,7 +198,8 @@ class OffsetEditor(QtWidgets.QWidget):
             store(value)
             self.changed.emit()
 
-        field = NumberField(56)
+        field = NumberField()
+        field.setFixedWidth(56)
         field.edited.connect(store_and_report)
         self.grid.addWidget(field, row, column)
 
