@@ -85,18 +85,26 @@ class NumberField(QtWidgets.QDoubleSpinBox):
 
 
 class ValueField(NumberField):
-    """A channel's value, or while the relative color is edited, its offset."""
+    """A channel's value, or while the relative color is edited, its offset. The keyboard goes
+    back to Krita's shortcuts after Enter; a click elsewhere in Colorz does it too, see
+    docker.py."""
 
     def __init__(self, channel):
         super().__init__(48)
         self.channel = channel
         self.mode = None
+        self.setFocusPolicy(QtCore.Qt.StrongFocus)      # the mouse wheel does not take it
         self.show_value(0.0, None)
 
     def textFromValue(self, value):
         text = super().textFromValue(value)
 
         return "+" + text if self.mode == ADD and value > 0 else text
+
+    def keyPressEvent(self, event):
+        super().keyPressEvent(event)
+        if event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            self.clearFocus()
 
     def show_value(self, value, mode):
         self.mode = mode

@@ -81,5 +81,30 @@ class TypingTest(FieldCase):
                 self.assertEqual(self.edits, [typed])
 
 
+class KeyboardTest(FieldCase):
+    def setUp(self):
+        from PyQt5 import QtWidgets
+
+        self.window = QtWidgets.QWidget()
+        self.typed_in = self.field(LIGHTNESS, 0.5)
+        self.typed_in.setParent(self.window)
+        self.window.show()
+        QtWidgets.QApplication.setActiveWindow(self.window)
+        self.typed_in.setFocus()
+
+    def test_enter_gives_the_keyboard_back(self):
+        self.assertTrue(self.typed_in.hasFocus())
+
+        self.type_text(self.typed_in, "40")
+
+        self.assertEqual(self.edits, [0.4])
+        self.assertFalse(self.typed_in.hasFocus())
+
+    def test_the_mouse_wheel_does_not_take_it(self):
+        from PyQt5 import QtCore
+
+        self.assertFalse(self.typed_in.focusPolicy() & ~QtCore.Qt.StrongFocus)
+
+
 if __name__ == "__main__":
     unittest.main()

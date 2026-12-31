@@ -42,6 +42,7 @@ class OklchDocker(krita.DockWidget):
 
     def _build(self):
         root = QtWidgets.QWidget(self)
+        root.setFocusPolicy(QtCore.Qt.ClickFocus)   # a click takes the keyboard off a field
         layout = QtWidgets.QVBoxLayout(root)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(4)
