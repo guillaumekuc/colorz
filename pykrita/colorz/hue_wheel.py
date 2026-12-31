@@ -8,6 +8,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from . import color, keys, limits, oklab, painting, wheel_geometry
 
 TRIANGLE_COLUMNS = 80   # rendered width of the triangle, scaled up smoothly
+ROUGH_COLUMNS = 40      # while the hue is dragged: each step renders a new triangle
 DOT_RADIUS = 3.5
 CURRENT_DOT_RADIUS = 5.0     # of the keys at the current hue: the C slider edits those
 DOT_GRAB = DOT_RADIUS + 3
@@ -41,6 +42,8 @@ class HueWheel(QtWidgets.QWidget):
         self.gamut = None
         self.triangle_image = None
         self.triangle_place = None      # the hue and bounds the image was rendered for
+        self.is_rough = False           # the image has ROUGH_COLUMNS
+        self.is_hue_dragged = False     # here or on the h slider
         self.drag = None                # called with the mouse event of each move
         self.held = {}                  # {channel: its value} kept during a triangle drag
         self.setToolTip("Drag in the triangle with Shift to keep the lightness, "
@@ -63,6 +66,10 @@ class HueWheel(QtWidgets.QWidget):
             self.gamut = wheel_geometry.Gamut(hue)
 
         return wheel_geometry.WheelGeometry(self.width(), self.height(), self.gamut)
+
+    def set_hue_dragged(self, is_dragged):
+        self.is_hue_dragged = is_dragged
+        self.update()
 
     # Painting
 
@@ -90,8 +97,10 @@ class HueWheel(QtWidgets.QWidget):
     def _draw_triangle(self, painter, geometry):
         bounds = geometry.bounds()
         place = (geometry.gamut.hue, bounds.toRect())
-        if self.triangle_place != place:
-            self.triangle_image = self._rendered_triangle(geometry)
+        if self.triangle_place != place or (self.is_rough and not self.is_hue_dragged):
+            self.is_rough = self.is_hue_dragged
+            self.triangle_image = self._rendered_triangle(
+                geometry, ROUGH_COLUMNS if self.is_rough else TRIANGLE_COLUMNS)
             self.triangle_place = place
 
         outline = QtGui.QPainterPath()
@@ -104,14 +113,14 @@ class HueWheel(QtWidgets.QWidget):
         painter.restore()
 
     @staticmethod
-    def _rendered_triangle(geometry):
+    def _rendered_triangle(geometry, columns):
         bounds = geometry.bounds()
-        scale = TRIANGLE_COLUMNS / max(1.0, bounds.width())
+        scale = columns / max(1.0, bounds.width())
         rows = max(2, int(bounds.height() * scale))
-        image = QtGui.QImage(TRIANGLE_COLUMNS, rows, QtGui.QImage.Format_RGB32)
+        image = QtGui.QImage(columns, rows, QtGui.QImage.Format_RGB32)
         for row in range(rows):
             down = bounds.top() + (row + 0.5) / scale
-            for column in range(TRIANGLE_COLUMNS):
+            for column in range(columns):
                 lch = geometry.color_at(bounds.left() + (column + 0.5) / scale, down)
                 image.setPixel(column, row, painting.packed(oklab.oklch_to_srgb(lch)))
 
@@ -226,6 +235,7 @@ class HueWheel(QtWidgets.QWidget):
 
         dot = self._dot_at(event.pos())
         if dot:
+            self.set_hue_dragged(True)
             self.drag = self._pressed_key(dot, event)
             return
 
@@ -233,6 +243,7 @@ class HueWheel(QtWidgets.QWidget):
         is_on_ring = geometry.distance(event.pos()) >= geometry.inner_radius - 2
         self.drag = self._drag_ring if is_on_ring else self._drag_triangle
         self.held = {}
+        self.set_hue_dragged(is_on_ring)
         self.drag(event)
 
     def mouseMoveEvent(self, event):
@@ -246,6 +257,7 @@ class HueWheel(QtWidgets.QWidget):
 
     def mouseReleaseEvent(self, _event):
         self.drag = None
+        self.set_hue_dragged(False)
 
     def _pressed_key(self, dot, event):
         """Ctrl deletes the key, as on a point of Photoshop's curves. Else its hue becomes the

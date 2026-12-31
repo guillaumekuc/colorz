@@ -66,6 +66,7 @@ class OklchDocker(krita.DockWidget):
         rows.setSpacing(4)
         for channel in color.CHANNELS:
             rows.addLayout(self._built_row(channel))
+        self.sliders[color.HUE].dragged.connect(self.wheel.set_hue_dragged)
         bottom.addLayout(rows, 1)
 
         return bottom
